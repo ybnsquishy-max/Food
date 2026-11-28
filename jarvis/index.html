@@ -657,6 +657,14 @@ const MAC_TOOL = {
 const activeTools = () => settings.macPair ? [...TOOLS, MAC_TOOL] : TOOLS;
 const TOOLS = [
   {
+    name:'get_weather',
+    description:'Get the current weather and the daily forecast (up to 7 days) from a live weather service. Use this for ANY weather question: today, tomorrow, this weekend, rain, temperature, wind. Leave place empty for where the user is right now.',
+    input_schema:{ type:'object', additionalProperties:false, required:[],
+      properties:{ place:{ type:'string', description:'A town or city, e.g. "Brighton" or "Paris, France". Omit for the user\'s current location.' },
+                   days:{ type:'integer', description:'How many days of forecast, 1 to 7 (default 3).' } } },
+    eager_input_streaming:true
+  },
+  {
     name:'set_timer',
     description:'Start a countdown timer on the user’s device. It rings and speaks when finished. Use for timers and short reminders (“remind me in 20 minutes to…”).',
     input_schema:{ type:'object', additionalProperties:false, required:['seconds','label'],
@@ -740,6 +748,62 @@ function runTool(name, inp, bubble){
     }
   }
   throw new Error('Unknown tool');
+}
+
+/* ================= Weather (Open-Meteo: free, no key) ================= */
+const WMO = { 0:'clear sky', 1:'mainly clear', 2:'partly cloudy', 3:'overcast', 45:'fog', 48:'freezing fog', 51:'light drizzle', 53:'drizzle', 55:'heavy drizzle',
+  56:'freezing drizzle', 57:'heavy freezing drizzle', 61:'light rain', 63:'rain', 65:'heavy rain', 66:'freezing rain', 67:'heavy freezing rain', 71:'light snow', 73:'snow',
+  75:'heavy snow', 77:'snow grains', 80:'light showers', 81:'showers', 82:'violent showers', 85:'snow showers', 86:'heavy snow showers', 95:'thunderstorms',
+  96:'thunderstorms with hail', 99:'thunderstorms with heavy hail' };
+function weatherUnits(){
+  const lang = (navigator.language || 'en-GB');
+  const us = /-(US|LR|MM)$/i.test(lang);
+  return { temp: us ? 'fahrenheit' : 'celsius', wind: us || /-GB$/i.test(lang) ? 'mph' : 'kmh', t: us ? '°F' : '°C', w: us || /-GB$/i.test(lang) ? 'mph' : 'km/h' };
+}
+function hereNow(){
+  // reuse a recent position so we don't ask the phone every time
+  const cached = store.get('lastPos', null);
+  if (cached && Date.now() - cached.at < 3600e3) return Promise.resolve(cached);
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error('This device can’t share its location. Ask the user which town to check.'));
+    navigator.geolocation.getCurrentPosition(
+      (p) => { const pos = { lat: +p.coords.latitude.toFixed(2), lon: +p.coords.longitude.toFixed(2), at: Date.now(), name: '' }; store.set('lastPos', pos); resolve(pos); },
+      (e) => reject(new Error(e.code === 1 ? 'Location access is turned off for Jarvis. Ask the user which town to check (or they can allow location in Settings → Safari → Location).' : 'Couldn’t get the current location. Ask the user which town to check.')),
+      { enableHighAccuracy:false, timeout:10000, maximumAge:30 * 60e3 });
+  });
+}
+async function placeNamed(name){
+  const r = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=' + encodeURIComponent(name.split(',')[0].trim()));
+  if (!r.ok) throw new Error('The place lookup failed (HTTP ' + r.status + ').');
+  const j = await r.json();
+  const g = j.results && j.results[0];
+  if (!g) throw new Error('Couldn’t find a place called "' + name + '". Ask the user to say it another way.');
+  return { lat: g.latitude, lon: g.longitude, name: [g.name, g.admin1, g.country].filter(Boolean).join(', ') };
+}
+async function getWeather(inp){
+  const days = Math.min(7, Math.max(1, Number.isInteger(inp.days) ? inp.days : 3));
+  const where = inp.place && inp.place.trim() ? await placeNamed(inp.place.trim()) : await hereNow();
+  const u = weatherUnits();
+  const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + where.lat + '&longitude=' + where.lon +
+    '&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,precipitation' +
+    '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,sunrise,sunset' +
+    '&timezone=auto&forecast_days=' + Math.max(days, 2) + '&temperature_unit=' + u.temp + '&wind_speed_unit=' + u.wind;
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('The weather service didn’t answer (HTTP ' + r.status + '). Try again shortly.');
+  const j = await r.json();
+  const c = j.current || {}, d = j.daily || {};
+  const round = (x) => Math.round(x);
+  const dayName = (iso, i) => i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : new Date(iso + 'T12:00').toLocaleDateString(undefined, { weekday:'long' });
+  const lines = [];
+  lines.push(`Weather for ${where.name || 'the user’s current location'} (local time zone ${j.timezone || 'unknown'}).`);
+  if (c.temperature_2m != null) lines.push(`Now: ${WMO[c.weather_code] || 'unknown'}, ${round(c.temperature_2m)}${u.t} (feels like ${round(c.apparent_temperature)}${u.t}), wind ${round(c.wind_speed_10m)} ${u.w}, humidity ${c.relative_humidity_2m}%.`);
+  for (let i = 0; i < Math.min(days, (d.time || []).length); i++){
+    lines.push(`${dayName(d.time[i], i)}: ${WMO[d.weather_code[i]] || 'unknown'}, high ${round(d.temperature_2m_max[i])}${u.t}, low ${round(d.temperature_2m_min[i])}${u.t}, ` +
+      `${d.precipitation_probability_max && d.precipitation_probability_max[i] != null ? d.precipitation_probability_max[i] + '% chance of rain' : 'rain chance unknown'}` +
+      `${d.precipitation_sum && d.precipitation_sum[i] > 0 ? ' (' + d.precipitation_sum[i] + ' mm)' : ''}, wind up to ${round(d.wind_speed_10m_max[i])} ${u.w}` +
+      `${d.sunrise && i === 0 ? ', sunrise ' + d.sunrise[i].slice(11) + ', sunset ' + d.sunset[i].slice(11) : ''}.`);
+  }
+  return lines.join('\n');
 }
 
 /* ================= Mac link ================= */
@@ -866,7 +930,7 @@ Your replies are usually spoken aloud by text-to-speech, so:
 - Avoid tables and heavy formatting. Short bullet lists are fine when they genuinely help. Never read out URLs; use show_link for links.
 - Say numbers, times and units the way a person would say them.
 
-You can set timers, remember things about the user, and show links using your tools${settings.webSearch ? ', and search the web for anything current (news, weather, sports, prices, opening hours)' : ''}. When a request needs a tool, call it, then confirm in a few words. If you can't do something on the device (send texts, make calls, control smart-home devices), say so briefly and offer the closest thing you can do, such as a link.`;
+You can set timers, check the weather (always use get_weather for weather questions, never a web search or a link), remember things about the user, and show links using your tools${settings.webSearch ? ', and search the web for anything current (news, sports, prices, opening hours)' : ''}. When a request needs a tool, call it, then confirm in a few words. If you can't do something on the device (send texts, make calls, control smart-home devices), say so briefly and offer the closest thing you can do, such as a link.`;
   if (name) s += `\n\nAddress the user as "${name}" occasionally, not in every reply.`;
   if (settings.macPair) s += `\n\nThe user's Mac is connected: use mac_control to do things on it. Before restart or shutdown, ask the user to confirm unless they clearly just asked for exactly that. If the Mac doesn't answer, tell them it's probably asleep or switched off.`;
   if (memory.length) s += `\n\nThings you know about the user (saved memories):\n` + memory.map(m => '- ' + m.text).join('\n');
@@ -909,6 +973,7 @@ async function execTool(name, inp, bubble){
   try {
     const out = name === 'web_search' ? await webSearch(inp.query)
       : name === 'mac_control' ? await macCommand(inp.action, inp.value || '')
+      : name === 'get_weather' ? await getWeather(inp)
       : runTool(name, inp, bubble);
     chip(bubble, name, inp);
     return { out, isErr: false };
@@ -1015,7 +1080,7 @@ const UPPER = { string:'STRING', integer:'INTEGER', number:'NUMBER', boolean:'BO
 function geminiFunctions(){
   const fns = activeTools().map(t => ({
     name: t.name, description: t.description,
-    parameters: { type:'OBJECT', required: t.input_schema.required,
+    parameters: { type:'OBJECT', ...(t.input_schema.required.length ? { required: t.input_schema.required } : {}),
       properties: Object.fromEntries(Object.entries(t.input_schema.properties).map(([k, v]) => [k, Object.assign({ type: UPPER[v.type] }, v.description ? { description: v.description } : {}, v.enum ? { enum: v.enum } : {})])) }
   }));
   if (settings.webSearch) fns.push({
@@ -1294,7 +1359,7 @@ async function handleUserText(text){
   }
 }
 function chip(bubble, name, inp){
-  const labels = { set_timer: `⏱ timer · ${inp.label}`, cancel_timer:'⏱ timer cancelled', remember:'◆ remembered', forget:'◇ forgotten', show_link:'↗ link', web_search:'⌕ searched the web', mac_control:`⌘ Mac · ${(inp.action || '').replace(/_/g, ' ')}${inp.value ? ' · ' + String(inp.value).slice(0, 30) : ''}` };
+  const labels = { set_timer: `⏱ timer · ${inp.label}`, cancel_timer:'⏱ timer cancelled', remember:'◆ remembered', forget:'◇ forgotten', show_link:'↗ link', web_search:'⌕ searched the web', get_weather:`☁ weather${inp.place ? ' · ' + String(inp.place).slice(0, 30) : ''}`, mac_control:`⌘ Mac · ${(inp.action || '').replace(/_/g, ' ')}${inp.value ? ' · ' + String(inp.value).slice(0, 30) : ''}` };
   if (!labels[name] || name === 'show_link') return;
   const c = document.createElement('div'); c.className = 'tool-chip'; c.textContent = labels[name];
   bubble.insertBefore(c, bubble.querySelector('.body'));
