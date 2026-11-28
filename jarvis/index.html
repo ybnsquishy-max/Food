@@ -799,7 +799,16 @@ async function geminiPost(path, body, signal){
     for (let attempt = 0; attempt < 2; attempt++){
       const think = thinkingFor(model);
       const sendBody = think ? Object.assign({}, body, { generationConfig: Object.assign({}, body.generationConfig, { thinkingConfig: think }) }) : body;
-      const res = await fetch(GEMINI + 'models/' + model + ':' + path, { method:'POST', headers: gHeaders(), body: JSON.stringify(sendBody), signal });
+      let res;
+      try {
+        res = await fetch(GEMINI + 'models/' + model + ':' + path, { method:'POST', headers: gHeaders(), body: JSON.stringify(sendBody), signal });
+      } catch (netErr){
+        if (netErr.name === 'AbortError') throw netErr;
+        // the connection failed before Google answered (flaky mobile data, or Google dropped it): retry, then try another model
+        lastErr = netErr; lastErr.network = true;
+        if (attempt === 0){ hint.textContent = 'Connection hiccup — retrying…'; await wait(800, signal); continue; }
+        break;
+      }
       if (res.ok){
         for (const k of ['flash', 'lite']){
           const l = geminiModels[k];
@@ -991,7 +1000,10 @@ const brainName = () => settings.provider === 'claude' ? 'Claude' : 'Gemini';
 
 function friendlyError(e){
   if (e.name === 'AbortError') return null;
-  if (!navigator.onLine || e instanceof TypeError) return 'I can’t reach the internet right now.';
+  if (!navigator.onLine) return 'Your phone looks offline. Check Wi-Fi or mobile data and try again.';
+  if (e.network || (e instanceof TypeError && /load failed|failed to fetch|networkerror|network connection|network error/i.test(e.message)))
+    return `I couldn’t get through to ${brainName()} — the connection dropped (I retried a few times). Try again in a moment; if it keeps happening, try switching between Wi-Fi and mobile data.` + (e.message ? ' [' + e.message + ']' : '');
+  if (!e.provider) return 'Something went wrong inside Jarvis: ' + e.message + '. Please send me a screenshot of this.';
   if (e.provider === 'gemini'){
     if (/API key not valid|API_KEY_INVALID/i.test(e.message) || e.status === 401 || e.status === 403) return 'Google rejected the Gemini key. Check it in Settings (get a free one at aistudio.google.com/apikey).';
     if (e.status === 429) return 'That’s the free Gemini limit for now. Wait a minute and try again (there’s also a daily cap that resets overnight).';
@@ -1048,8 +1060,9 @@ async function handleUserText(text){
     hist[provider === 'claude' ? 'gemini' : 'claude'] = null;   // the other brain re-reads the transcript if you switch
   } catch (e){
     h.length = startLen;   // drop the failed turn so history stays valid
-    const fe = friendlyError(e);
+    let fe = friendlyError(e);
     if (!shown) bubble.remove();
+    else if (fe && (e instanceof TypeError || e.network)) fe = 'The connection dropped before I finished that reply. Ask again if you need the rest.';
     if (fe){ addMsg('err', fe); setState('error'); setTimeout(() => state === 'error' && setState('idle'), 2500); }
     stopSpeaking();
   } finally {
