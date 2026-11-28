@@ -124,6 +124,14 @@
   .msg pre code{background:none;padding:0;}
   .msg a{color:var(--cyan);}
   .timing{font-family:'IBM Plex Mono',monospace;font-size:10.5px;color:var(--muted);margin-top:6px;opacity:0.85;letter-spacing:0.02em;}
+  .mac-box{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px;}
+  .mac-box p{margin:0 0 10px;font-size:14px;line-height:1.5;color:var(--text);}
+  .mac-box ol{margin:0 0 10px;padding-left:20px;font-size:14px;line-height:1.55;}
+  .mac-box li{margin-bottom:6px;}
+  .mac-cmd{font-family:'IBM Plex Mono',monospace;font-size:11.5px;background:#02080D;border:1px solid var(--line);border-radius:8px;padding:10px;word-break:break-all;color:var(--cyan);margin:6px 0;user-select:all;-webkit-user-select:all;}
+  .mac-status{font-family:'IBM Plex Mono',monospace;font-size:12px;margin:8px 0;color:var(--muted);}
+  .mac-status.ok{color:var(--cyan);} .mac-status.bad{color:var(--red);}
+  .btn-row{display:flex;gap:8px;flex-wrap:wrap;}
   .tool-chip{display:inline-flex;gap:6px;align-items:center;font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--muted);border:1px dashed var(--line);border-radius:999px;padding:2px 10px;margin:2px 0 6px;}
   .link-card{display:inline-block;margin-top:6px;padding:8px 14px;border-radius:10px;background:var(--cyan);color:#04202B !important;font-weight:600;text-decoration:none;}
   .typing::after{content:'▍';color:var(--cyan);animation:pulse 0.9s infinite;margin-left:2px;}
@@ -284,6 +292,11 @@
   </div>
 
   <div class="field">
+    <label>Your Mac</label>
+    <div class="mac-box" id="macBox"></div>
+  </div>
+
+  <div class="field">
     <label>Things Jarvis remembers</label>
     <ul class="memory-list" id="memoryList"></ul>
     <small>Say “remember that…” and Jarvis will keep it here between sessions.</small>
@@ -308,7 +321,7 @@ const store = {
   set(k, v){ try{ localStorage.setItem(LS+k, JSON.stringify(v)); }catch(e){} }
 };
 const settings = Object.assign({
-  provider:'gemini', geminiKey:'', geminiSpeed:'fast', apiKey:'', userName:'', depth:'low', webSearch:true, showTimes:true, pitch:0.92, voiceManual:false, voice:'', rate:1.0, muted:false, wake:false
+  provider:'gemini', macPair:'', macRelay:'', geminiKey:'', geminiSpeed:'fast', apiKey:'', userName:'', depth:'low', webSearch:true, showTimes:true, pitch:0.92, voiceManual:false, voice:'', rate:1.0, muted:false, wake:false
 }, store.get('settings', {}));
 const saveSettings = () => store.set('settings', settings);
 let memory = store.get('memory', []);           // [{text, at}]
@@ -606,6 +619,15 @@ setInterval(() => {
 renderTimers();
 
 /* ================= Claude: tools ================= */
+const MAC_ACTIONS = ['status','open_app','quit_app','open_url','play_pause','next_track','previous_track','set_volume','mute','unmute','lock','sleep','restart','shutdown','notify','say'];
+const MAC_TOOL = {
+  name:'mac_control',
+  description:'Control the user\'s Mac computer remotely (it works from anywhere). Actions: status (is it on, volume, front app), open_app / quit_app (value = app name, e.g. "Spotify"), open_url (value = https link), play_pause / next_track / previous_track (Spotify or Music), set_volume (value = 0-100), mute, unmute, lock (screen off and locked), sleep, restart, shutdown, notify (value = text shown as a notification on the Mac), say (value = text the Mac speaks aloud). If the Mac does not answer it is off or asleep.',
+  input_schema:{ type:'object', additionalProperties:false, required:['action'],
+    properties:{ action:{ type:'string', enum: MAC_ACTIONS, description:'What to do on the Mac.' }, value:{ type:'string', description:'App name, URL, volume 0-100, or message text, depending on the action. Omit if not needed.' } } },
+  eager_input_streaming:true
+};
+const activeTools = () => settings.macPair ? [...TOOLS, MAC_TOOL] : TOOLS;
 const TOOLS = [
   {
     name:'set_timer',
@@ -643,12 +665,15 @@ const TOOLS = [
 
 function validate(name, inp){
   if (name === 'web_search') return (inp && typeof inp.query === 'string') ? null : 'Field "query" must be a string';
-  const tool = TOOLS.find(t => t.name === name);
+  const tool = activeTools().find(t => t.name === name);
   if (!tool) return 'Unknown tool';
   if (!inp || typeof inp !== 'object') return 'Input must be an object';
-  for (const k of tool.input_schema.required){
-    const want = tool.input_schema.properties[k].type, v = inp[k];
+  for (const [k, spec] of Object.entries(tool.input_schema.properties)){
+    const v = inp[k];
+    if (v === undefined || v === null){ if (tool.input_schema.required.includes(k)) return `Field "${k}" is required`; continue; }
+    const want = spec.type;
     if (want === 'integer' ? !Number.isInteger(v) : typeof v !== want) return `Field "${k}" must be a ${want}`;
+    if (spec.enum && !spec.enum.includes(v)) return `Field "${k}" must be one of: ${spec.enum.join(', ')}`;
   }
   return null;
 }
@@ -688,6 +713,89 @@ function runTool(name, inp, bubble){
     }
   }
   throw new Error('Unknown tool');
+}
+
+/* ================= Mac link ================= */
+// Phone and Mac never connect directly: they swap short signed messages through a relay (ntfy.sh).
+// Each command carries a timestamp, a one-time nonce and an HMAC made with the pairing secret,
+// so the Mac ignores anything not sent by this phone. The Mac only knows a fixed list of actions.
+const macRelay = () => settings.macRelay || 'https://ntfy.sh';
+const hex = (buf) => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+const randHex = (n) => hex(crypto.getRandomValues(new Uint8Array(n)));
+const b64u = (str) => btoa(unescape(encodeURIComponent(str)));
+const unb64u = (b) => { try { return decodeURIComponent(escape(atob(b))); } catch(e){ return ''; } };
+async function hmacHex(secretHex, msg){
+  // key = the secret's text, exactly as the Mac's `openssl dgst -hmac` uses it
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secretHex), { name:'HMAC', hash:'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(msg)));
+}
+function macParts(){ const [, topic, secret] = (settings.macPair || '').split('.'); return { topic, secret }; }
+
+function macCommand(action, value, timeoutMs = 15000){
+  return new Promise(async (resolve, reject) => {
+    const { topic, secret } = macParts();
+    if (!topic) return reject(new Error('No Mac is connected. Set one up in Settings → Your Mac.'));
+    const ts = Math.floor(Date.now() / 1000), nonce = randHex(8);
+    const body = `${ts}|${nonce}|${action}|${b64u(value)}`;
+    let es = null, timer = null, done = false;
+    const finish = (fn, arg) => { if (done) return; done = true; clearTimeout(timer); if (es) es.close(); fn(arg); };
+    try {
+      const sig = await hmacHex(secret, body);
+      // listen for the Mac's answer before sending, so it can't be missed
+      es = new EventSource(`${macRelay()}/jv-${topic}-r/sse?since=${ts - 5}`);
+      es.onmessage = async (ev) => {
+        let msg; try { msg = JSON.parse(ev.data); } catch(e){ return; }
+        if (!msg || typeof msg.message !== 'string') return;
+        const [rts, rnonce, status, rb, rsig] = msg.message.split('|');
+        if (rnonce !== nonce || !rsig) return;
+        if (await hmacHex(secret, `${rts}|${rnonce}|${status}|${rb}`) !== rsig) return;
+        const text = unb64u(rb);
+        if (status === 'ok') finish(resolve, text); else finish(reject, new Error(text || 'The Mac reported an error.'));
+      };
+      timer = setTimeout(() => finish(reject, new Error('Your Mac didn’t answer. It’s probably asleep or switched off, or the helper isn’t running.')), timeoutMs);
+      const res = await fetch(`${macRelay()}/jv-${topic}-c`, { method:'POST', body: `${body}|${sig}` });
+      if (!res.ok) finish(reject, new Error('The relay refused the message (HTTP ' + res.status + '). Try again in a minute.'));
+    } catch(e){ finish(reject, new Error('Couldn’t reach the relay: ' + e.message)); }
+  });
+}
+
+function macInstallCommand(){
+  const base = new URL('mac/', location.href).href.replace(/\/$/, '');
+  return `curl -fsSL ${base}/install.sh | bash -s ${settings.macPair} ${base}`;
+}
+let macTestState = null; // null | 'testing' | {ok, text}
+function renderMac(){
+  const box = $('macBox'); if (!box) return;
+  if (!settings.macPair){
+    box.innerHTML = `<p>Control your Mac from anywhere: open apps and websites, music and volume, lock, sleep, restart or shut down, check it's on, and send messages to its screen.</p>
+      <button class="btn primary" id="macConnect" type="button" style="width:100%">Connect my Mac</button>`;
+    $('macConnect').onclick = () => { settings.macPair = `J1.${randHex(12)}.${randHex(32)}`; saveSettings(); macTestState = null; renderMac(); };
+    return;
+  }
+  const st = macTestState === 'testing' ? '<div class="mac-status">Testing… (up to 15 seconds)</div>'
+    : macTestState ? `<div class="mac-status ${macTestState.ok ? 'ok' : 'bad'}">${macTestState.ok ? '✓ ' : '✗ '}${esc(macTestState.text)}</div>` : '';
+  box.innerHTML = `<ol>
+      <li>On your Mac, open <b>Terminal</b> (press ⌘ Space, type “Terminal”, press Return).</li>
+      <li>Paste this command and press Return:<div class="mac-cmd" id="macCmd">${esc(macInstallCommand())}</div>
+        <div class="btn-row"><button class="btn" id="macCopy" type="button">Copy</button>${navigator.share ? '<button class="btn" id="macShare" type="button">AirDrop / Share</button>' : ''}</div>
+        <small>Tip: tap Copy here, then paste on the Mac with ⌘V — Apple’s Universal Clipboard moves it across if both are signed in to the same Apple ID. Keep this command private: it’s the key to your Mac.</small></li>
+      <li>Come back here and test it.</li>
+    </ol>
+    ${st}
+    <div class="btn-row"><button class="btn primary" id="macTest" type="button">Test connection</button><button class="btn danger" id="macUnpair" type="button">Disconnect</button></div>
+    <small>Keep the Mac reachable: System Settings → Energy → turn on “Prevent automatic sleeping when the display is off” and “Start up automatically after a power failure”. A Mac that’s fully shut down can’t be turned on from your phone.</small>`;
+  $('macCopy').onclick = async () => { try { await navigator.clipboard.writeText(macInstallCommand()); $('macCopy').textContent = 'Copied ✓'; } catch(e){ const r = document.createRange(); r.selectNodeContents($('macCmd')); getSelection().removeAllRanges(); getSelection().addRange(r); $('macCopy').textContent = 'Selected — tap Copy'; } };
+  if ($('macShare')) $('macShare').onclick = () => navigator.share({ text: macInstallCommand() }).catch(() => {});
+  $('macTest').onclick = async () => {
+    macTestState = 'testing'; renderMac();
+    try { macTestState = { ok:true, text: await macCommand('status', '') }; }
+    catch(e){ macTestState = { ok:false, text: e.message }; }
+    renderMac();
+  };
+  $('macUnpair').onclick = () => {
+    if (!confirm('Disconnect your Mac? To remove the helper from the Mac too, run in Terminal:  bash "$HOME/Library/Application Support/JarvisMac/uninstall.sh"')) return;
+    settings.macPair = ''; saveSettings(); macTestState = null; renderMac();
+  };
 }
 
 /* ================= conversation (shared) ================= */
@@ -733,6 +841,7 @@ Your replies are usually spoken aloud by text-to-speech, so:
 
 You can set timers, remember things about the user, and show links using your tools${settings.webSearch ? ', and search the web for anything current (news, weather, sports, prices, opening hours)' : ''}. When a request needs a tool, call it, then confirm in a few words. If you can't do something on the device (send texts, make calls, control smart-home devices), say so briefly and offer the closest thing you can do, such as a link.`;
   if (name) s += `\n\nAddress the user as "${name}" occasionally, not in every reply.`;
+  if (settings.macPair) s += `\n\nThe user's Mac is connected: use mac_control to do things on it. Before restart or shutdown, ask the user to confirm unless they clearly just asked for exactly that. If the Mac doesn't answer, tell them it's probably asleep or switched off.`;
   if (memory.length) s += `\n\nThings you know about the user (saved memories):\n` + memory.map(m => '- ' + m.text).join('\n');
   return s;
 }
@@ -764,7 +873,9 @@ async function execTool(name, inp, bubble){
   const bad = validate(name, inp);
   if (bad) return { out: bad, isErr: true };
   try {
-    const out = name === 'web_search' ? await webSearch(inp.query) : runTool(name, inp, bubble);
+    const out = name === 'web_search' ? await webSearch(inp.query)
+      : name === 'mac_control' ? await macCommand(inp.action, inp.value || '')
+      : runTool(name, inp, bubble);
     chip(bubble, name, inp);
     return { out, isErr: false };
   } catch(e){ return { out: 'Error: ' + e.message, isErr: true }; }
@@ -862,10 +973,10 @@ async function geminiPost(path, body, signal){
 
 const UPPER = { string:'STRING', integer:'INTEGER', number:'NUMBER', boolean:'BOOLEAN', object:'OBJECT' };
 function geminiFunctions(){
-  const fns = TOOLS.map(t => ({
+  const fns = activeTools().map(t => ({
     name: t.name, description: t.description,
     parameters: { type:'OBJECT', required: t.input_schema.required,
-      properties: Object.fromEntries(Object.entries(t.input_schema.properties).map(([k, v]) => [k, Object.assign({ type: UPPER[v.type] }, v.description ? { description: v.description } : {})])) }
+      properties: Object.fromEntries(Object.entries(t.input_schema.properties).map(([k, v]) => [k, Object.assign({ type: UPPER[v.type] }, v.description ? { description: v.description } : {}, v.enum ? { enum: v.enum } : {})])) }
   }));
   if (settings.webSearch) fns.push({
     name:'web_search',
@@ -938,7 +1049,7 @@ async function geminiTurn(h, userText, onText, bubble, signal, said){
 const MODEL = 'claude-opus-5-5';
 
 async function claudeStream(h, onText, signal){
-  const tools = TOOLS.slice();
+  const tools = activeTools().slice();
   if (settings.webSearch) tools.push({ type:'web_search_20260209', name:'web_search', max_uses:3 });
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method:'POST', signal,
@@ -1129,7 +1240,7 @@ async function handleUserText(text){
   }
 }
 function chip(bubble, name, inp){
-  const labels = { set_timer: `⏱ timer · ${inp.label}`, cancel_timer:'⏱ timer cancelled', remember:'◆ remembered', forget:'◇ forgotten', show_link:'↗ link', web_search:'⌕ searched the web' };
+  const labels = { set_timer: `⏱ timer · ${inp.label}`, cancel_timer:'⏱ timer cancelled', remember:'◆ remembered', forget:'◇ forgotten', show_link:'↗ link', web_search:'⌕ searched the web', mac_control:`⌘ Mac · ${(inp.action || '').replace(/_/g, ' ')}${inp.value ? ' · ' + String(inp.value).slice(0, 30) : ''}` };
   if (!labels[name] || name === 'show_link') return;
   const c = document.createElement('div'); c.className = 'tool-chip'; c.textContent = labels[name];
   bubble.insertBefore(c, bubble.querySelector('.body'));
@@ -1188,7 +1299,7 @@ function openSettings(){
   $('provider').value = settings.provider; $('geminiSpeed').value = settings.geminiSpeed; $('geminiKey').value = settings.geminiKey; showProviderFields();
   $('apiKey').value = settings.apiKey; $('userName').value = settings.userName; $('depth').value = settings.depth;
   $('webSearch').checked = settings.webSearch; $('showTimes').checked = settings.showTimes; $('rate').value = settings.rate;
-  renderMemory(); loadVoices(); voiceTip();
+  renderMemory(); loadVoices(); voiceTip(); renderMac();
   $('sheet').classList.add('open'); $('sheetBg').classList.add('open');
 }
 function closeSettings(){ $('sheet').classList.remove('open'); $('sheetBg').classList.remove('open'); }

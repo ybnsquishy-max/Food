@@ -46,3 +46,15 @@ A voice assistant in [`jarvis/`](jarvis), published at `https://<your-username>.
 - **Brain**: Google Gemini on its free tier by default. Get a free key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) (no card) and paste it into Settings. You can switch to Claude in Settings if you have Anthropic API credit.
 
 Voice input works in Chrome, Edge and Safari; Firefox can type only. The key, memories and conversation stay on the device. Messages go only to the brain you picked (Google or Anthropic).
+
+### Jarvis on your Mac
+
+Jarvis can control a Mac from anywhere: open or quit apps and websites, play/pause and skip music, set the volume, lock, sleep, restart or shut down, report whether the Mac is on, and show or speak messages on it.
+
+1. In Jarvis go to **Settings → Your Mac → Connect my Mac**.
+2. Copy the command it shows, paste it into **Terminal** on the Mac, press Return.
+3. Tap **Test connection**.
+
+How it works: the phone and Mac swap short messages through the free [ntfy.sh](https://ntfy.sh) relay. Each command is signed with a private pairing code and expires after two minutes, and the Mac helper ([`jarvis/mac/jarvis-mac.sh`](jarvis/mac/jarvis-mac.sh)) only runs a fixed list of actions. Messages aren't encrypted, so the relay could see commands like "open Spotify" or the text of a notification, but nobody without the pairing code can make the Mac do anything.
+
+A Mac that is fully shut down can't be turned on remotely. In System Settings → Energy, turn on "Prevent automatic sleeping when the display is off" and "Start up automatically after a power failure". Remove the helper with `bash "$HOME/Library/Application Support/JarvisMac/uninstall.sh"`.
