@@ -1,9 +1,9 @@
-name: Deploy Apps (Mise + Surge)
+name: Deploy Apps (Mise + Surge + Jarvis)
 
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'wind-tide/**', 'last-card/**', '.github/workflows/deploy.yml']
+    paths: ['app/**', 'wind-tide/**', 'last-card/**', 'jarvis/**', '.github/workflows/deploy.yml']
   workflow_dispatch:
 
 permissions:
@@ -34,6 +34,10 @@ jobs:
           mkdir -p _site/wind-tide
           cp -r wind-tide/. _site/wind-tide/
           sed -i "s/__BUILD__/${BUILD}/g" _site/wind-tide/sw.js _site/wind-tide/index.html
+          # Deploy Jarvis
+          mkdir -p _site/jarvis
+          cp -r jarvis/. _site/jarvis/
+          sed -i "s/__BUILD__/${BUILD}/g" _site/jarvis/sw.js _site/jarvis/index.html
           # Last Card moved to kitchen-apps; this folder only redirects there
           mkdir -p _site/last-card
           cp -r last-card/. _site/last-card/

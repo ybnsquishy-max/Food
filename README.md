@@ -35,3 +35,14 @@ npx http-server app -p 8080
 ```
 
 Then open http://localhost:8080.
+
+## Jarvis
+
+A voice assistant in [`jarvis/`](jarvis), published at `https://<your-username>.github.io/<repo>/jarvis/`. Install it the same way as the other apps.
+
+- **Talk**: tap the glowing core (or press Space) and speak. Replies are spoken aloud and shown on screen. Tap again to interrupt.
+- **Hands-free**: the waveform button turns on wake-word mode. Say “Jarvis, …” while the app is open on screen.
+- **Does things**: timers (“set a pasta timer for 8 minutes”), remembers facts you ask it to keep, opens links, and can search the web for current info.
+- **Brain**: Claude, using your own Anthropic API key (Settings). Thinking depth, voice and speaking speed are adjustable.
+
+Voice input works in Chrome, Edge and Safari; Firefox can type only. The key, memories and conversation stay on the device. Messages go only to Anthropic.
