@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
 <title>Jarvis</title>
 <meta name="description" content="A voice assistant you can talk to. Tap the core and speak.">
 <meta name="theme-color" content="#05101A">
@@ -32,7 +32,7 @@
     --radius:14px;
   }
   *{box-sizing:border-box;}
-  html,body{margin:0;padding:0;height:100%;}
+  html,body{margin:0;padding:0;height:100%;overflow-x:hidden;touch-action:manipulation;}
   body{
     background:var(--bg);
     background-image:
@@ -130,7 +130,7 @@
   .composer{display:flex;gap:8px;padding:10px 0 14px;align-items:flex-end;}
   .composer textarea{
     flex:1;resize:none;max-height:120px;min-height:46px;background:var(--panel);color:var(--text);
-    border:1px solid var(--line);border-radius:12px;padding:12px 14px;font:15px/1.4 'Inter',sans-serif;outline:none;
+    border:1px solid var(--line);border-radius:12px;padding:12px 14px;font:16px/1.4 'Inter',sans-serif;outline:none;
   }
   .composer textarea:focus{border-color:var(--cyan);}
   .send{height:46px;width:46px;border-radius:12px;border:0;background:var(--cyan);color:#04202B;cursor:pointer;display:grid;place-items:center;flex-shrink:0;}
@@ -150,7 +150,7 @@
   .field{margin-bottom:16px;}
   .field label{display:block;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:0.08em;margin-bottom:6px;font-weight:600;}
   .field input[type=text],.field input[type=password],.field select{
-    width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:11px 12px;font:15px 'Inter',sans-serif;outline:none;
+    width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:11px 12px;font:16px 'Inter',sans-serif;outline:none;
   }
   .field input:focus,.field select:focus{border-color:var(--cyan);}
   .field small{display:block;color:var(--muted);font-size:12px;margin-top:6px;line-height:1.45;}
@@ -731,7 +731,8 @@ async function execTool(name, inp, bubble){
 
 /* ================= brain: Google Gemini (free tier) ================= */
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/';
-let geminiModel = store.get('geminiModel', null);
+let geminiModels = store.get('geminiModels', null);   // candidates, best first
+const resetGeminiModels = () => { geminiModels = null; store.set('geminiModels', null); };
 const gHeaders = () => ({ 'content-type':'application/json', 'x-goog-api-key': settings.geminiKey });
 
 async function geminiError(res){
@@ -739,8 +740,8 @@ async function geminiError(res){
   const err = new Error((j && j.error && j.error.message) || ('HTTP ' + res.status));
   err.status = res.status; err.provider = 'gemini'; return err;
 }
-async function pickGeminiModel(signal){
-  if (geminiModel) return geminiModel;
+async function pickGeminiModels(signal){
+  if (geminiModels && geminiModels.length) return geminiModels;
   const res = await fetch(GEMINI + 'models?pageSize=200', { headers: gHeaders(), signal });
   if (!res.ok) throw await geminiError(res);
   const j = await res.json();
@@ -748,21 +749,43 @@ async function pickGeminiModel(signal){
     .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
     .map(m => m.name.replace(/^models\//, ''));
   const ver = n => parseFloat((n.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1] || 0);
-  const plainFlash = names.filter(n => /^gemini-\d+(\.\d+)?-flash$/.test(n)).sort((a,b) => ver(b) - ver(a));
-  const anyFlash = names.filter(n => /flash/.test(n) && !/lite|image|tts|live|audio|exp|preview|thinking/.test(n)).sort((a,b) => ver(b) - ver(a));
-  geminiModel = names.includes('gemini-flash-latest') ? 'gemini-flash-latest' : (plainFlash[0] || anyFlash[0] || names.find(n => /^gemini/.test(n)));
-  if (!geminiModel) throw new Error('No Gemini model is available for this key.');
-  store.set('geminiModel', geminiModel);
-  return geminiModel;
+  const byVer = (a, b) => ver(b) - ver(a);
+  const plainFlash = names.filter(n => /^gemini-\d+(\.\d+)?-flash$/.test(n)).sort(byVer);
+  const lite = names.filter(n => /^gemini-\d+(\.\d+)?-flash-lite$/.test(n)).sort(byVer);
+  const other = names.filter(n => /flash/.test(n) && !/image|tts|live|audio|exp|thinking|embed/.test(n)).sort(byVer);
+  // stable versioned Flash models first (less crowded than the newest alias), then the alias, then Lite
+  const list = [...plainFlash.slice(0, 2), ...(names.includes('gemini-flash-latest') ? ['gemini-flash-latest'] : []), ...lite.slice(0, 1), ...other];
+  geminiModels = [...new Set(list)].slice(0, 4);
+  if (!geminiModels.length){ const any = names.find(n => /^gemini/.test(n)); if (any) geminiModels = [any]; }
+  if (!geminiModels.length) throw new Error('No Gemini model is available for this key.');
+  store.set('geminiModels', geminiModels);
+  return geminiModels;
 }
+const wait = (ms, signal) => new Promise((ok, no) => { const t = setTimeout(ok, ms); signal && signal.addEventListener('abort', () => { clearTimeout(t); no(new DOMException('Aborted', 'AbortError')); }, { once:true }); });
+
+// Try the best model; on "overloaded" errors retry with backoff, then move to the next model.
 async function geminiPost(path, body, signal){
-  for (let attempt = 0; attempt < 2; attempt++){
-    const model = await pickGeminiModel(signal);
-    const res = await fetch(GEMINI + 'models/' + model + ':' + path, { method:'POST', headers: gHeaders(), body: JSON.stringify(body), signal });
-    if (res.status === 404 && attempt === 0){ geminiModel = null; store.set('geminiModel', null); continue; } // model retired: pick again
-    if (!res.ok) throw await geminiError(res);
-    return res;
+  const models = (await pickGeminiModels(signal)).slice();
+  let lastErr = null;
+  for (const model of models){
+    for (let attempt = 0; attempt < 2; attempt++){
+      const res = await fetch(GEMINI + 'models/' + model + ':' + path, { method:'POST', headers: gHeaders(), body: JSON.stringify(body), signal });
+      if (res.ok){
+        if (geminiModels && geminiModels[0] !== model){ geminiModels = [model, ...geminiModels.filter(m => m !== model)]; store.set('geminiModels', geminiModels); }
+        return res;
+      }
+      lastErr = await geminiError(res);
+      if (res.status === 404){ geminiModels = (geminiModels || []).filter(m => m !== model); store.set('geminiModels', geminiModels); break; }
+      if (res.status === 503 || res.status === 500 || res.status === 502 || res.status === 504){
+        if (attempt === 0){ hint.textContent = 'Busy — retrying…'; await wait(1200, signal); continue; }
+        break;                                  // still busy: try the next model
+      }
+      if (res.status === 429 && models.length > 1) break;   // this model's free quota is used up: try another
+      throw lastErr;
+    }
   }
+  if (lastErr && lastErr.status === 404) resetGeminiModels();
+  throw lastErr || new Error('Gemini did not respond');
 }
 
 const UPPER = { string:'STRING', integer:'INTEGER', number:'NUMBER', boolean:'BOOLEAN', object:'OBJECT' };
@@ -936,7 +959,7 @@ function friendlyError(e){
     if (/API key not valid|API_KEY_INVALID/i.test(e.message) || e.status === 401 || e.status === 403) return 'Google rejected the Gemini key. Check it in Settings (get a free one at aistudio.google.com/apikey).';
     if (e.status === 429) return 'That’s the free Gemini limit for now. Wait a minute and try again (there’s also a daily cap that resets overnight).';
     if (/location is not supported|not available in your country/i.test(e.message)) return 'Google’s free Gemini API isn’t available in your region.';
-    if (e.status === 503 || e.status === 500) return 'Gemini is busy at the moment. Try again shortly.';
+    if (e.status >= 500) return 'Google’s free Gemini servers are overloaded right now (I tried a few times and a backup model). Try again in a minute.' + (e.message ? ' [' + e.message.slice(0, 120) + ']' : '');
     return 'Something went wrong: ' + e.message;
   }
   if (e.status === 401) return 'Your Anthropic key was rejected. Check it in Settings.';
@@ -1042,7 +1065,7 @@ function refreshWakeBtn(){ $('wakeBtn').classList.toggle('active', settings.wake
 $('wakeBtn').onclick = () => {
   if (!recogSupported){ addMsg('sys', 'Hands-free mode needs voice input, which this browser doesn’t support.'); return; }
   settings.wake = !settings.wake; saveSettings(); refreshWakeBtn();
-  if (settings.wake){ addMsg('sys', 'Hands-free on. Say “Jarvis” followed by your request. Keep this app open on screen.'); startWake(); }
+  if (settings.wake){ if (!store.get('wakeTold', false)){ addMsg('sys', 'Hands-free on. Say “Jarvis” followed by your request. Keep this app open on screen.'); store.set('wakeTold', true); } startWake(); }
   else stopRecog();
 };
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopRecog(); else if (settings.wake && state === 'idle') startWake(); });
@@ -1070,7 +1093,7 @@ function openSettings(){
 function closeSettings(){ $('sheet').classList.remove('open'); $('sheetBg').classList.remove('open'); }
 $('settingsBtn').onclick = openSettings; $('closeSettings').onclick = closeSettings; $('sheetBg').onclick = closeSettings;
 $('provider').addEventListener('change', e => { settings.provider = e.target.value; saveSettings(); showProviderFields(); updateStatus(); addMsg('sys', `Brain switched to ${brainName()}.`); });
-$('geminiKey').addEventListener('change', e => { settings.geminiKey = e.target.value.trim(); geminiModel = null; store.set('geminiModel', null); saveSettings(); updateStatus(); });
+$('geminiKey').addEventListener('change', e => { settings.geminiKey = e.target.value.trim(); resetGeminiModels(); saveSettings(); updateStatus(); });
 $('apiKey').addEventListener('change', e => { settings.apiKey = e.target.value.trim(); saveSettings(); updateStatus(); });
 $('userName').addEventListener('change', e => { settings.userName = e.target.value.trim(); saveSettings(); });
 $('depth').addEventListener('change', e => { settings.depth = e.target.value; saveSettings(); });
