@@ -247,6 +247,33 @@
       <option value="fast">Fast — quickest replies (Flash-Lite)</option>
       <option value="smart">Smart — a bit slower, better answers (Flash)</option>
     </select>
+    <small>Applies to typed messages and the classic voice.</small>
+  </div>
+
+  <div class="field" data-for="gemini">
+    <label for="voiceMode">Voice mode</label>
+    <select id="voiceMode">
+      <option value="live">Live — fastest, like a call</option>
+      <option value="classic">Classic — phone’s own voice</option>
+    </select>
+    <small>Live streams your voice straight to Gemini and it answers in its own natural voice, usually in under a second. Tap the core to start a call, tap again to hang up. The free tier allows a limited amount of live talk per day.</small>
+  </div>
+
+  <div class="field" data-for="gemini" id="liveOpts">
+    <label for="liveVoice">Live voice</label>
+    <select id="liveVoice">
+      <option value="Charon">Charon — deep, calm (Jarvis)</option>
+      <option value="Orus">Orus — firm</option>
+      <option value="Iapetus">Iapetus — clear</option>
+      <option value="Fenrir">Fenrir — lively</option>
+      <option value="Puck">Puck — upbeat</option>
+      <option value="Kore">Kore — clear (female)</option>
+      <option value="Aoede">Aoede — warm (female)</option>
+    </select>
+    <div class="toggle" style="margin-top:12px">
+      <div><label style="margin:0">Talk over Jarvis</label><small style="margin-top:2px">Interrupt just by speaking. Best with headphones — on the speaker Jarvis may hear itself.</small></div>
+      <input type="checkbox" id="liveBargeIn">
+    </div>
   </div>
 
   <div class="field" data-for="claude">
@@ -321,7 +348,7 @@ const store = {
   set(k, v){ try{ localStorage.setItem(LS+k, JSON.stringify(v)); }catch(e){} }
 };
 const settings = Object.assign({
-  provider:'gemini', macPair:'', macRelay:'', geminiKey:'', geminiSpeed:'fast', apiKey:'', userName:'', depth:'low', webSearch:true, showTimes:true, pitch:0.92, voiceManual:false, voice:'', rate:1.0, muted:false, wake:false
+  provider:'gemini', macPair:'', macRelay:'', geminiKey:'', geminiSpeed:'fast', voiceMode:'live', liveVoice:'Charon', liveBargeIn:false, apiKey:'', userName:'', depth:'low', webSearch:true, showTimes:true, pitch:0.92, voiceManual:false, voice:'', rate:1.0, muted:false, wake:false
 }, store.get('settings', {}));
 const saveSettings = () => store.set('settings', settings);
 let memory = store.get('memory', []);           // [{text, at}]
@@ -339,7 +366,7 @@ function setState(s, text){
   core.classList.remove('listening','thinking','speaking','error');
   if (s !== 'idle') core.classList.add(s);
   const hints = {
-    idle: settings.wake && recogSupported ? 'Say “Jarvis…” or tap the core' : 'Tap the core to talk',
+    idle: liveMode() ? 'Tap the core to start talking' : settings.wake && recogSupported ? 'Say “Jarvis…” or tap the core' : 'Tap the core to talk',
     listening:'Listening…', thinking:'Thinking…', speaking:'Tap to interrupt', error:'Something went wrong'
   };
   hint.textContent = text || hints[s];
@@ -504,7 +531,7 @@ function startListening(){
 }
 
 function startWake(){
-  if (!settings.wake || !recogSupported || recog || busy || speaking) return;
+  if (!settings.wake || !recogSupported || recog || busy || speaking || liveMode() || live.active) return;
   const r = new Recog();
   r.lang = navigator.language || 'en-GB';
   r.interimResults = true; r.continuous = true;
@@ -1187,6 +1214,7 @@ function showTiming(bubble, T){
   if (!settings.showTimes) el.style.display = 'none';
   const render = () => {
     const bits = [];
+    if (T.live){ bits.push('reply ' + sec(Math.max(0, T.first - T.start))); bits.push(T.model); el.textContent = '⏱ ' + bits.join(' · '); return; }
     if (T.voiceIn && T.mic != null) bits.push('mic ' + sec(T.mic));
     if (T.first) bits.push('first word ' + sec(T.first - T.start));
     bits.push('done ' + sec(T.end - T.start));
@@ -1197,7 +1225,7 @@ function showTiming(bubble, T){
     el.textContent = '⏱ ' + bits.join(' · ');
   };
   render(); bubble.appendChild(el); scrollLog();
-  if (!T.voice && !settings.muted && synth){ const iv = setInterval(() => { if (T.voice){ render(); clearInterval(iv); } }, 300); setTimeout(() => { clearInterval(iv); if (!T.voice){ T.voiceFail = true; render(); } }, 8000); }
+  if (!T.live && !T.voice && !settings.muted && synth){ const iv = setInterval(() => { if (T.voice){ render(); clearInterval(iv); } }, 300); setTimeout(() => { clearInterval(iv); if (!T.voice){ T.voiceFail = true; render(); } }, 8000); }
 }
 
 async function handleUserText(text){
@@ -1272,6 +1300,256 @@ function chip(bubble, name, inp){
   bubble.insertBefore(c, bubble.querySelector('.body'));
 }
 
+/* ================= Live voice (Gemini Live API) ================= */
+// A live "call": the mic streams to Gemini over a WebSocket and Gemini streams speech back,
+// so there's no separate speech-to-text and text-to-speech step. Tap the core to start or end a call.
+const LIVE_WS = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
+function liveMode(){ return settings.provider === 'gemini' && settings.voiceMode === 'live' && !liveBroken && !!(window.WebSocket && navigator.mediaDevices && (window.AudioContext || window.webkitAudioContext) && window.AudioWorkletNode); }
+let liveBroken = false;   // set for this visit if live voice can't connect, so taps fall back to the classic voice
+let liveModels = store.get('liveModels', null);
+
+async function pickLiveModels(){
+  if (liveModels && liveModels.length) return liveModels;
+  const res = await fetch(GEMINI + 'models?pageSize=1000', { headers: gHeaders() });
+  if (!res.ok) throw await geminiError(res);
+  const j = await res.json();
+  const names = (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('bidiGenerateContent')).map(m => m.name.replace(/^models\//, ''));
+  const ver = n => parseFloat((n.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1] || 0);
+  const score = n => (/native-audio/.test(n) ? 100 : 0) + (/live/.test(n) ? 10 : 0) + ver(n) - (/preview|exp/.test(n) ? 0.5 : 0);
+  liveModels = names.filter(n => !/image|tts|embed/.test(n)).sort((a, b) => score(b) - score(a)).slice(0, 3);
+  if (!liveModels.length) throw Object.assign(new Error('Google doesn’t offer live voice for this key yet.'), { liveUnavailable:true });
+  store.set('liveModels', liveModels);
+  return liveModels;
+}
+
+const live = { active:false, ws:null, ctx:null, stream:null, node:null, src:null, sink:null, model:null,
+  playing:new Set(), nextTime:0, speakingUntil:0, ignoreAudio:false, lastLoud:0, sentAt:0, firstAudio:0,
+  userEl:null, botEl:null, userText:'', botText:'', idleTimer:null, turnCalls:0 };
+
+function liveSystemPrompt(){
+  let s = systemPrompt() + `\n\nThis is a live spoken conversation. Speak with a calm, refined British accent at a measured, unhurried pace, like a composed butler. Keep replies brief and natural. If you hear background noise or half a sentence, wait rather than guess.`;
+  const recent = transcript.slice(-8);
+  if (recent.length) s += '\n\nRecent conversation, for context:\n' + recent.map(m => (m.role === 'user' ? 'User: ' : 'You: ') + m.text.slice(0, 300)).join('\n');
+  return s;
+}
+const liveFunctions = () => geminiFunctions().filter(f => f.name !== 'web_search');
+
+function abToB64(buf){ const b = new Uint8Array(buf); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); }
+function b64ToBytes(b64){ const s = atob(b64); const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; }
+function liveSend(obj){ if (live.ws && live.ws.readyState === 1) live.ws.send(JSON.stringify(obj)); }
+
+// Try each live model; if a model rejects Google Search alongside our tools, retry it without search.
+async function connectLive(){
+  const models = await pickLiveModels();
+  let lastReason = '';
+  for (const model of models){
+    for (const withSearch of (settings.webSearch ? [true, false] : [false])){
+      const r = await openLiveSocket(model, withSearch);
+      if (r.ok){ live.model = model; return; }
+      lastReason = r.reason || 'connection closed';
+      if (/api key|API_KEY|permission/i.test(lastReason)) throw Object.assign(new Error('Google rejected the Gemini key for live voice.'), { liveUnavailable:true });
+      if (/quota|exhausted|rate|429/i.test(lastReason)) throw Object.assign(new Error('You’ve used up the free live-voice allowance for now.'), { liveUnavailable:true });
+      if (!/search|tool/i.test(lastReason)) break;            // not a search problem: try the next model
+    }
+  }
+  liveModels = null; store.set('liveModels', null);
+  throw Object.assign(new Error('Live voice couldn’t start (' + lastReason.slice(0, 120) + ').'), { liveUnavailable:true });
+}
+function openLiveSocket(model, withSearch){
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (r) => { if (!settled){ settled = true; clearTimeout(t); resolve(r); } };
+    const ws = new WebSocket(LIVE_WS + '?key=' + encodeURIComponent(settings.geminiKey));
+    const t = setTimeout(() => { try { ws.close(); } catch(e){} done({ ok:false, reason:'timed out' }); }, 10000);
+    ws.onopen = () => ws.send(JSON.stringify({ setup: {
+      model: 'models/' + model,
+      generationConfig: { responseModalities:['AUDIO'], speechConfig:{ voiceConfig:{ prebuiltVoiceConfig:{ voiceName: settings.liveVoice || 'Charon' } } } },
+      systemInstruction: { parts:[{ text: liveSystemPrompt() }] },
+      tools: [{ functionDeclarations: liveFunctions() }, ...(withSearch ? [{ googleSearch:{} }] : [])],
+      inputAudioTranscription: {}, outputAudioTranscription: {}
+    } }));
+    ws.onmessage = async (ev) => {
+      const text = typeof ev.data === 'string' ? ev.data : await ev.data.text();
+      let msg; try { msg = JSON.parse(text); } catch(e){ return; }
+      if (!settled){
+        if (msg.setupComplete){ live.ws = ws; ws.onmessage = (e2) => onLiveMessage(e2); ws.onclose = (e2) => onLiveClose(e2); done({ ok:true }); }
+        return;
+      }
+    };
+    ws.onerror = () => {};
+    ws.onclose = (ev) => done({ ok:false, reason: ev.reason || ('closed ' + ev.code) });
+  });
+}
+
+async function startCapture(){
+  const ctx = live.ctx;
+  const worklet = `class Cap extends AudioWorkletProcessor{
+    constructor(){ super(); this.ratio = sampleRate / 16000; this.acc = 0; this.cnt = 0; this.pos = 0; this.out = new Int16Array(1600); this.n = 0; this.peak = 0; }
+    process(inputs){
+      const ch = inputs[0] && inputs[0][0]; if (!ch) return true;
+      for (let i = 0; i < ch.length; i++){
+        const v = ch[i]; this.acc += v; this.cnt++; const a = v < 0 ? -v : v; if (a > this.peak) this.peak = a;
+        this.pos += 1;
+        if (this.pos >= this.ratio){
+          this.pos -= this.ratio; let s = this.acc / this.cnt; this.acc = 0; this.cnt = 0;
+          s = s > 1 ? 1 : s < -1 ? -1 : s; this.out[this.n++] = s * 32767;
+          if (this.n === this.out.length){ this.port.postMessage({ pcm: this.out.buffer.slice(0), peak: this.peak }); this.n = 0; this.peak = 0; }
+        }
+      }
+      return true;
+    }
+  }
+  registerProcessor('jarvis-cap', Cap);`;
+  const url = URL.createObjectURL(new Blob([worklet], { type:'application/javascript' }));
+  await ctx.audioWorklet.addModule(url);
+  live.src = ctx.createMediaStreamSource(live.stream);
+  live.node = new AudioWorkletNode(ctx, 'jarvis-cap');
+  live.sink = ctx.createGain(); live.sink.gain.value = 0;          // keeps the graph running without echoing the mic
+  live.src.connect(live.node); live.node.connect(live.sink); live.sink.connect(ctx.destination);
+  live.node.port.onmessage = (e) => {
+    if (!live.active) return;
+    const now = performance.now();
+    const jarvisTalking = live.playing.size > 0 || now < live.speakingUntil;
+    if (e.data.peak > 0.06 && !jarvisTalking){ live.lastLoud = now; armLiveIdle(); }
+    if (jarvisTalking && !settings.liveBargeIn) return;           // don't let Jarvis hear itself through the speaker
+    liveSend({ realtimeInput:{ audio:{ data: abToB64(e.data.pcm), mimeType:'audio/pcm;rate=16000' } } });
+  };
+}
+
+function playLiveAudio(b64, mime){
+  if (live.ignoreAudio || settings.muted || !live.ctx) return;
+  const rate = parseInt((mime.match(/rate=(\d+)/) || [])[1] || '24000', 10);
+  const bytes = b64ToBytes(b64), n = bytes.length >> 1, dv = new DataView(bytes.buffer);
+  if (!n) return;
+  const buf = live.ctx.createBuffer(1, n, rate), ch = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) ch[i] = dv.getInt16(i * 2, true) / 32768;
+  const src = live.ctx.createBufferSource(); src.buffer = buf; src.connect(live.ctx.destination);
+  const t = Math.max(live.nextTime, live.ctx.currentTime + 0.04);
+  src.start(t); live.nextTime = t + buf.duration;
+  live.speakingUntil = performance.now() + (live.nextTime - live.ctx.currentTime) * 1000 + 350;
+  live.playing.add(src);
+  src.onended = () => { live.playing.delete(src); if (!live.playing.size && live.active && state === 'speaking') setState('listening', 'Live — just talk'); };
+  if (state !== 'speaking') setState('speaking', 'Tap to interrupt');
+}
+function stopLiveAudio(){ for (const s of live.playing){ try { s.stop(); } catch(e){} } live.playing.clear(); live.nextTime = 0; live.speakingUntil = 0; }
+
+function liveUserBubble(){ if (!live.userEl){ live.userEl = addMsg('user', ''); } return live.userEl; }
+function liveBotBubble(){ if (!live.botEl){ live.botEl = addMsg('bot', ''); live.botEl.querySelector('.body').classList.add('typing'); } return live.botEl; }
+
+function finishLiveTurn(){
+  const u = live.userText.trim(), b = live.botText.trim();
+  if (live.botEl){
+    live.botEl.querySelector('.body').classList.remove('typing');
+    if (!b && !live.botEl.querySelector('.tool-chip, .link-card')) live.botEl.remove();
+    else if (live.firstAudio){
+      const ref = live.sentAt || live.lastLoud;
+      showTiming(live.botEl, { start: ref, first: live.firstAudio, end: live.firstAudio, voice: null, calls: 0, model: 'live · ' + (live.model || ''), live: true });
+    }
+  }
+  if (live.userEl && !u) live.userEl.remove();
+  if (u || b){ transcript.push({ role:'user', text: u || '(spoken)' }, { role:'assistant', text: b || 'Done.' }); saveTranscript(); hist.gemini = hist.claude = null; }
+  live.userEl = live.botEl = null; live.userText = live.botText = ''; live.firstAudio = 0; live.sentAt = 0; live.ignoreAudio = false;
+}
+
+async function onLiveMessage(ev){
+  const text = typeof ev.data === 'string' ? ev.data : await ev.data.text();
+  let msg; try { msg = JSON.parse(text); } catch(e){ return; }
+  const sc = msg.serverContent;
+  if (sc){
+    if (sc.inputTranscription && sc.inputTranscription.text){
+      live.userText += sc.inputTranscription.text;
+      liveUserBubble().textContent = live.userText.trim(); scrollLog();
+    }
+    if (sc.modelTurn && sc.modelTurn.parts){
+      for (const p of sc.modelTurn.parts){
+        if (p.inlineData && /audio/.test(p.inlineData.mimeType || '') && p.inlineData.data){
+          if (!live.firstAudio) live.firstAudio = performance.now();
+          playLiveAudio(p.inlineData.data, p.inlineData.mimeType);
+        }
+      }
+    }
+    if (sc.outputTranscription && sc.outputTranscription.text){
+      live.botText += sc.outputTranscription.text;
+      liveBotBubble().querySelector('.body').innerHTML = md(live.botText.trim()); scrollLog();
+    }
+    if (sc.interrupted){ stopLiveAudio(); setState('listening', 'Live — just talk'); }
+    if (sc.turnComplete) finishLiveTurn();
+    armLiveIdle();
+  }
+  if (msg.toolCall && msg.toolCall.functionCalls){
+    setState('thinking', 'Working on it…');
+    const responses = [];
+    for (const fc of msg.toolCall.functionCalls){
+      const { out, isErr } = await execTool(fc.name, fc.args || {}, liveBotBubble());
+      responses.push({ id: fc.id, name: fc.name, response: isErr ? { error: out } : { result: out } });
+    }
+    liveSend({ toolResponse:{ functionResponses: responses } });
+  }
+  if (msg.goAway) addMsg('sys', 'Google will end this call shortly (time limit). Tap the core to start a new one.');
+}
+function onLiveClose(ev){
+  if (!live.active) return;
+  const why = ev && ev.reason ? ev.reason : '';
+  stopLive();
+  addMsg(/quota|exhausted/i.test(why) ? 'err' : 'sys', /quota|exhausted/i.test(why)
+    ? 'You’ve used up the free live-voice allowance for now. Try again later, or switch Voice mode to Classic in Settings.'
+    : 'Call ended' + (why ? ' (' + why.slice(0, 100) + ')' : '') + '. Tap the core to talk again.');
+}
+
+function armLiveIdle(){
+  clearTimeout(live.idleTimer);
+  if (settings.wake) return;   // hands-free keeps the call open
+  live.idleTimer = setTimeout(() => {
+    if (!live.active || live.playing.size) return armLiveIdle();
+    stopLive(); addMsg('sys', 'Call ended after a quiet minute. Tap the core to talk again.');
+  }, 60000);
+}
+
+async function startLive(){
+  if (live.active) return;
+  if (!settings.geminiKey){ openSettings(); return; }
+  live.active = true;
+  stopRecog(); stopSpeaking();
+  // audio must be created during the tap on iPhone
+  const AC = window.AudioContext || window.webkitAudioContext;
+  live.ctx = new AC();
+  live.ctx.resume().catch(() => {});
+  setState('thinking', 'Connecting…');
+  try {
+    live.stream = await navigator.mediaDevices.getUserMedia({ audio:{ echoCancellation:true, noiseSuppression:true, autoGainControl:true, channelCount:1 } });
+    await connectLive();
+    await startCapture();
+    live.lastLoud = performance.now();
+    setState('listening', 'Live — just talk');
+    armLiveIdle();
+    if (!store.get('liveTold', false)){ addMsg('sys', 'Live call started — just talk. Tap the core to hang up.'); store.set('liveTold', true); }
+  } catch (e){
+    const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+    stopLive();
+    if (denied){ addMsg('err', 'Microphone access was blocked. Allow the mic for this site in Settings → Safari → Microphone (or your browser’s site settings).'); return; }
+    liveBroken = true; setState('idle');
+    addMsg('sys', (e.message || 'Live voice couldn’t start.') + ' Switching to the classic voice for now — tap the core again.');
+  }
+}
+function stopLive(){
+  live.active = false;
+  clearTimeout(live.idleTimer);
+  try { finishLiveTurn(); } catch(e){}
+  stopLiveAudio();
+  if (live.ws){ try { live.ws.onclose = null; live.ws.close(); } catch(e){} live.ws = null; }
+  if (live.node){ try { live.node.port.onmessage = null; live.node.disconnect(); } catch(e){} live.node = null; }
+  if (live.src){ try { live.src.disconnect(); } catch(e){} live.src = null; }
+  if (live.stream){ live.stream.getTracks().forEach(t => t.stop()); live.stream = null; }
+  if (live.ctx){ live.ctx.close().catch(() => {}); live.ctx = null; }
+  setState('idle');
+}
+function liveSendText(text){
+  live.sentAt = performance.now();
+  liveUserBubble().textContent = text; live.userText = text;
+  liveSend({ clientContent:{ turns:[{ role:'user', parts:[{ text }] }], turnComplete:true } });
+  setState('thinking', 'Thinking…'); armLiveIdle();
+}
+
 /* ================= input wiring ================= */
 let lastInputWasVoice = false;
 let speechUnlocked = false;
@@ -1284,6 +1562,11 @@ document.addEventListener('touchend', unlockSpeech, { passive:true });
 document.addEventListener('click', unlockSpeech);
 core.addEventListener('click', () => {
   if (actx && actx.state === 'suspended') actx.resume();
+  if (live.active){
+    if (state === 'speaking'){ stopLiveAudio(); live.ignoreAudio = true; setState('listening', 'Live — just talk'); return; }
+    stopLive(); return;
+  }
+  if (liveMode() && !busy){ startLive(); return; }
   if (state === 'speaking'){ stopSpeaking(); setState('idle'); if (settings.wake) startWake(); return; }
   if (state === 'thinking'){ abortCtl && abortCtl.abort(); return; }
   if (state === 'listening' && recog && !wakeActive){ try{ recog.stop(); }catch(e){} return; }
@@ -1293,6 +1576,7 @@ core.addEventListener('click', () => {
 $('composer').addEventListener('submit', (e) => {
   e.preventDefault();
   const t = input.value; input.value = ''; autosize();
+  if (live.active && t.trim()){ liveSendText(t.trim()); return; }
   lastInputWasVoice = false;
   handleUserText(t);
 });
@@ -1309,12 +1593,13 @@ function refreshMute(){ $('muteBtn').classList.toggle('active', settings.muted);
 $('muteBtn').onclick = () => { settings.muted = !settings.muted; saveSettings(); if (settings.muted) stopSpeaking(); refreshMute(); };
 function refreshWakeBtn(){ $('wakeBtn').classList.toggle('active', settings.wake); if (state === 'idle') setState('idle'); }
 $('wakeBtn').onclick = () => {
-  if (!recogSupported){ addMsg('sys', 'Hands-free mode needs voice input, which this browser doesn’t support.'); return; }
+  if (!recogSupported && !liveMode()){ addMsg('sys', 'Hands-free mode needs voice input, which this browser doesn’t support.'); return; }
   settings.wake = !settings.wake; saveSettings(); refreshWakeBtn();
+  if (liveMode()){ addMsg('sys', settings.wake ? 'Hands-free on: live calls stay open until you hang up.' : 'Hands-free off: live calls end after a quiet minute.'); if (live.active) armLiveIdle(); return; }
   if (settings.wake){ if (!store.get('wakeTold', false)){ addMsg('sys', 'Hands-free on. Say “Jarvis” followed by your request. Keep this app open on screen.'); store.set('wakeTold', true); } startWake(); }
   else stopRecog();
 };
-document.addEventListener('visibilitychange', () => { if (document.hidden) stopRecog(); else if (settings.wake && state === 'idle') startWake(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && live.active) stopLive(); if (document.hidden) stopRecog(); else if (settings.wake && state === 'idle') startWake(); });
 
 /* ================= settings sheet ================= */
 function renderMemory(){
@@ -1328,9 +1613,10 @@ function renderMemory(){
 }
 function showProviderFields(){
   document.querySelectorAll('[data-for]').forEach(el => { el.style.display = el.dataset.for === settings.provider ? '' : 'none'; });
+  if (settings.provider === 'gemini' && settings.voiceMode !== 'live') $('liveOpts').style.display = 'none';
 }
 function openSettings(){
-  $('provider').value = settings.provider; $('geminiSpeed').value = settings.geminiSpeed; $('geminiKey').value = settings.geminiKey; showProviderFields();
+  $('provider').value = settings.provider; $('geminiSpeed').value = settings.geminiSpeed; $('voiceMode').value = settings.voiceMode; $('liveVoice').value = settings.liveVoice; $('liveBargeIn').checked = settings.liveBargeIn; $('geminiKey').value = settings.geminiKey; showProviderFields();
   $('apiKey').value = settings.apiKey; $('userName').value = settings.userName; $('depth').value = settings.depth;
   $('webSearch').checked = settings.webSearch; $('showTimes').checked = settings.showTimes; $('rate').value = settings.rate;
   renderMemory(); loadVoices(); voiceTip(); renderMac();
@@ -1343,6 +1629,9 @@ $('geminiKey').addEventListener('change', e => { settings.geminiKey = e.target.v
 $('apiKey').addEventListener('change', e => { settings.apiKey = e.target.value.trim(); saveSettings(); updateStatus(); });
 $('userName').addEventListener('change', e => { settings.userName = e.target.value.trim(); saveSettings(); });
 $('geminiSpeed').addEventListener('change', e => { settings.geminiSpeed = e.target.value; saveSettings(); });
+$('voiceMode').addEventListener('change', e => { settings.voiceMode = e.target.value; liveBroken = false; saveSettings(); showProviderFields(); if (live.active && settings.voiceMode !== 'live') stopLive(); setState(state === 'idle' ? 'idle' : state); });
+$('liveVoice').addEventListener('change', e => { settings.liveVoice = e.target.value; saveSettings(); });
+$('liveBargeIn').addEventListener('change', e => { settings.liveBargeIn = e.target.checked; saveSettings(); });
 $('depth').addEventListener('change', e => { settings.depth = e.target.value; saveSettings(); });
 $('webSearch').addEventListener('change', e => { settings.webSearch = e.target.checked; saveSettings(); });
 $('showTimes').addEventListener('change', e => { settings.showTimes = e.target.checked; saveSettings(); document.querySelectorAll('.timing').forEach(el => el.style.display = settings.showTimes ? '' : 'none'); });

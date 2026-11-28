@@ -58,3 +58,7 @@ Jarvis can control a Mac from anywhere: open or quit apps and websites, play/pau
 How it works: the phone and Mac swap short messages through the free [ntfy.sh](https://ntfy.sh) relay. Each command is signed with a private pairing code and expires after two minutes, and the Mac helper ([`jarvis/mac/jarvis-mac.sh`](jarvis/mac/jarvis-mac.sh)) only runs a fixed list of actions. Messages aren't encrypted, so the relay could see commands like "open Spotify" or the text of a notification, but nobody without the pairing code can make the Mac do anything.
 
 A Mac that is fully shut down can't be turned on remotely. In System Settings → Energy, turn on "Prevent automatic sleeping when the display is off" and "Start up automatically after a power failure". Remove the helper with `bash "$HOME/Library/Application Support/JarvisMac/uninstall.sh"`.
+
+### Live voice
+
+With Gemini as the brain, **Voice mode → Live** (the default) turns a tap on the core into a live call: your voice streams to Gemini's Live API over a WebSocket and it answers in its own voice (Charon by default), usually in well under a second. Transcripts of both sides appear in the chat, tools (timers, memory, links, Mac control, Google Search) work during the call, and typed messages go into the call too. Tap the core to hang up; calls end by themselves after a quiet minute unless hands-free is on. If live voice isn't available for the key, Jarvis falls back to the classic voice (speech recognition + the phone's voice).
