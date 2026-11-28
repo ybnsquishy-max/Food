@@ -534,6 +534,7 @@ function startListening(){
   try { r.start(); setState('listening'); } catch(e){ setState('idle'); }
 }
 
+let wakeFails = 0;
 function startWake(){
   if (!settings.wake || !recogSupported || recog || busy || speaking || live.active || live.starting) return;
   const r = new Recog();
@@ -563,8 +564,19 @@ function startWake(){
       silenceT = setTimeout(() => finish(cmd), cmd ? 1100 : 2500);
     }
   };
-  r.onerror = (e) => { if (e.error === 'not-allowed'){ settings.wake = false; saveSettings(); refreshWakeBtn(); } };
-  r.onend = () => { recog = null; wakeActive = false; updateStatus(); if (settings.wake && state === 'idle') setTimeout(startWake, 300); else if (state === 'listening') setState('idle'); };
+  // The iPhone sometimes refuses the mic for a moment (e.g. right after a live call lets go of it).
+  // Retry with growing gaps, and only switch hands-free off — saying so — if it keeps refusing.
+  r.onerror = (e) => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture'){
+      wakeFails++;
+      if (wakeFails >= 4){
+        wakeFails = 0; settings.wake = false; saveSettings(); refreshWakeBtn();
+        addMsg('sys', 'Hands-free switched off: your phone stopped letting me listen for “Jarvis”. Tap the hands-free button (top, with the sound bars) to turn it back on — and check Settings → Safari → Microphone is set to Allow.');
+      }
+    }
+  };
+  r.onresult = ((orig) => function(e){ wakeFails = 0; return orig.call(this, e); })(r.onresult);
+  r.onend = () => { recog = null; wakeActive = false; updateStatus(); if (settings.wake && state === 'idle') setTimeout(startWake, 300 * Math.pow(2, wakeFails)); else if (state === 'listening') setState('idle'); };
   recog = r;
   try { r.start(); wakeActive = true; updateStatus(); setState('idle'); } catch(e){ recog = null; }
 }
