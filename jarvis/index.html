@@ -368,7 +368,7 @@ function setState(s, text){
   core.classList.remove('listening','thinking','speaking','error');
   if (s !== 'idle') core.classList.add(s);
   const hints = {
-    idle: liveMode() ? 'Tap the core to start talking' : settings.wake && recogSupported ? 'Say “Jarvis…” or tap the core' : 'Tap the core to talk',
+    idle: settings.wake && recogSupported ? 'Say “Jarvis…” or tap the core' : liveMode() ? 'Tap the core to start talking' : 'Tap the core to talk',
     listening:'Listening…', thinking:'Thinking…', speaking:'Tap to interrupt', error:'Something went wrong'
   };
   hint.textContent = text || hints[s];
@@ -535,7 +535,7 @@ function startListening(){
 }
 
 function startWake(){
-  if (!settings.wake || !recogSupported || recog || busy || speaking || liveMode() || live.active) return;
+  if (!settings.wake || !recogSupported || recog || busy || speaking || live.active || live.starting) return;
   const r = new Recog();
   r.lang = navigator.language || 'en-GB';
   r.interimResults = true; r.continuous = true;
@@ -544,6 +544,7 @@ function startWake(){
     if (done) return; done = true; clearTimeout(silenceT);
     r.onend = null; try{ r.abort(); }catch(_){}
     recog = null; wakeActive = false; interimEl.textContent = '';
+    if (liveMode()){ setTimeout(() => startLive({ firstText: cmd.length > 1 ? cmd : '', byWake: true }), 250); return; }   // let the recogniser release the mic first
     if (cmd.length > 1) handleUserText(cmd);
     else startListening();       // just "Jarvis" — wait for the command
   };
@@ -842,7 +843,13 @@ function silentWavUrl(){
   v.setUint32(24, 8000, true); v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * 2, true);
   return URL.createObjectURL(new Blob([buf], { type:'audio/wav' }));
 }
+function liveAudioCtx(){
+  if (!live.ctx){ const AC = window.AudioContext || window.webkitAudioContext; if (AC) live.ctx = new AC(); }
+  if (live.ctx && live.ctx.state !== 'running') live.ctx.resume().catch(() => {});
+  return live.ctx;
+}
 function unlockAudio(){
+  try { liveAudioCtx(); } catch(e){}
   // iPhone only lets a page start audio from a tap; playing a moment of silence during a tap unlocks this player for later
   if (audioUnlocked || music.wanted) return;
   audioUnlocked = true;
@@ -1605,7 +1612,7 @@ async function startCapture(){
   }
   registerProcessor('jarvis-cap', Cap);`;
   const url = URL.createObjectURL(new Blob([worklet], { type:'application/javascript' }));
-  await ctx.audioWorklet.addModule(url);
+  if (live.workletCtx !== ctx){ await ctx.audioWorklet.addModule(url); live.workletCtx = ctx; }
   live.src = ctx.createMediaStreamSource(live.stream);
   live.node = new AudioWorkletNode(ctx, 'jarvis-cap');
   live.sink = ctx.createGain(); live.sink.gain.value = 0;          // keeps the graph running without echoing the mic
@@ -1614,7 +1621,7 @@ async function startCapture(){
     if (!live.active) return;
     const now = performance.now();
     const jarvisTalking = live.playing.size > 0 || now < live.speakingUntil;
-    if (e.data.peak > 0.06 && !jarvisTalking){ live.lastLoud = now; armLiveIdle(); }
+    if (e.data.peak > 0.06 && !jarvisTalking) live.lastLoud = now;   // for the reply timer only; background noise mustn't keep a call open
     if (jarvisTalking && !settings.liveBargeIn) return;           // don't let Jarvis hear itself through the speaker
     liveSend({ realtimeInput:{ audio:{ data: abToB64(e.data.pcm), mimeType:'audio/pcm;rate=16000' } } });
   };
@@ -1702,33 +1709,38 @@ function onLiveClose(ev){
 
 function armLiveIdle(){
   clearTimeout(live.idleTimer);
-  if (settings.wake) return;   // hands-free keeps the call open
   live.idleTimer = setTimeout(() => {
     if (!live.active || live.playing.size) return armLiveIdle();
-    stopLive(); addMsg('sys', 'Call ended after a quiet minute. Tap the core to talk again.');
-  }, 60000);
+    stopLive();
+    if (!settings.wake) addMsg('sys', 'Call ended after a quiet minute. Tap the core to talk again.');
+  }, settings.wake ? 20000 : 60000);    // hands-free: hang up sooner, then wait for “Jarvis” again
 }
 
-async function startLive(){
-  if (live.active) return;
+async function startLive(opts = {}){
+  if (live.active || live.starting) return;
   if (!settings.geminiKey){ openSettings(); return; }
-  live.active = true;
+  live.active = true; live.starting = true;
   holdMusic();
   stopRecog(); stopSpeaking();
-  // audio must be created during the tap on iPhone
-  const AC = window.AudioContext || window.webkitAudioContext;
-  live.ctx = new AC();
-  live.ctx.resume().catch(() => {});
+  // the audio context was unlocked by an earlier tap (or is being created by this one)
+  liveAudioCtx();
+  if (opts.byWake && live.ctx && live.ctx.state !== 'running' && !store.get('tapTold', false)){
+    addMsg('sys', 'Tap the screen once so I can speak out loud — iPhones need one tap after the app opens.'); store.set('tapTold', true);
+  }
   setState('thinking', 'Connecting…');
   try {
     live.stream = await navigator.mediaDevices.getUserMedia({ audio:{ echoCancellation:true, noiseSuppression:true, autoGainControl:true, channelCount:1 } });
     await connectLive();
     await startCapture();
     live.lastLoud = performance.now();
+    live.starting = false;
     setState('listening', 'Live — just talk');
     armLiveIdle();
+    if (opts.firstText) liveSendText(opts.firstText);
+    else if (opts.byWake) chime();
     if (!store.get('liveTold', false)){ addMsg('sys', 'Live call started — just talk. Tap the core to hang up.'); store.set('liveTold', true); }
   } catch (e){
+    live.starting = false;
     const denied = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
     stopLive();
     if (denied){ addMsg('err', 'Microphone access was blocked. Allow the mic for this site in Settings → Safari → Microphone (or your browser’s site settings).'); return; }
@@ -1744,9 +1756,11 @@ function stopLive(){
   if (live.ws){ try { live.ws.onclose = null; live.ws.close(); } catch(e){} live.ws = null; }
   if (live.node){ try { live.node.port.onmessage = null; live.node.disconnect(); } catch(e){} live.node = null; }
   if (live.src){ try { live.src.disconnect(); } catch(e){} live.src = null; }
+  if (live.sink){ try { live.sink.disconnect(); } catch(e){} live.sink = null; }
   if (live.stream){ live.stream.getTracks().forEach(t => t.stop()); live.stream = null; }
-  if (live.ctx){ live.ctx.close().catch(() => {}); live.ctx = null; }
+  live.starting = false;
   setState('idle');
+  if (settings.wake) setTimeout(startWake, 500);
 }
 function liveSendText(text){
   live.sentAt = performance.now();
@@ -1802,7 +1816,11 @@ function refreshWakeBtn(){ $('wakeBtn').classList.toggle('active', settings.wake
 $('wakeBtn').onclick = () => {
   if (!recogSupported && !liveMode()){ addMsg('sys', 'Hands-free mode needs voice input, which this browser doesn’t support.'); return; }
   settings.wake = !settings.wake; saveSettings(); refreshWakeBtn();
-  if (liveMode()){ addMsg('sys', settings.wake ? 'Hands-free on: live calls stay open until you hang up.' : 'Hands-free off: live calls end after a quiet minute.'); if (live.active) armLiveIdle(); return; }
+  if (liveMode()){
+    addMsg('sys', settings.wake ? 'Hands-free on: just say “Jarvis” — or “Jarvis, what’s the weather?” — and I’ll answer. Keep me open on screen.' : 'Hands-free off: tap the core to talk.');
+    if (live.active) armLiveIdle(); else if (settings.wake) startWake(); else stopRecog();
+    return;
+  }
   if (settings.wake){ if (!store.get('wakeTold', false)){ addMsg('sys', 'Hands-free on. Say “Jarvis” followed by your request. Keep this app open on screen.'); store.set('wakeTold', true); } startWake(); }
   else stopRecog();
 };
