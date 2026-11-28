@@ -231,6 +231,14 @@
     <small>Free, no card needed. Go to <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>, sign in with Google, tap <b>Create API key</b>, and paste it here. The free tier has a per-minute and daily limit, and Google may use free-tier chats to improve its products. The key is stored only on this device.</small>
   </div>
 
+  <div class="field" data-for="gemini">
+    <label for="geminiSpeed">Response speed</label>
+    <select id="geminiSpeed">
+      <option value="fast">Fast — quickest replies (Flash-Lite)</option>
+      <option value="smart">Smart — a bit slower, better answers (Flash)</option>
+    </select>
+  </div>
+
   <div class="field" data-for="claude">
     <label for="apiKey">Anthropic API key</label>
     <input type="password" id="apiKey" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
@@ -291,7 +299,7 @@ const store = {
   set(k, v){ try{ localStorage.setItem(LS+k, JSON.stringify(v)); }catch(e){} }
 };
 const settings = Object.assign({
-  provider:'gemini', geminiKey:'', apiKey:'', userName:'', depth:'low', webSearch:true, voice:'', rate:1.0, muted:false, wake:false
+  provider:'gemini', geminiKey:'', geminiSpeed:'fast', apiKey:'', userName:'', depth:'low', webSearch:true, voice:'', rate:1.0, muted:false, wake:false
 }, store.get('settings', {}));
 const saveSettings = () => store.set('settings', settings);
 let memory = store.get('memory', []);           // [{text, at}]
@@ -428,14 +436,18 @@ function startListening(){
   const r = new Recog();
   r.lang = navigator.language || 'en-GB';
   r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
-  let finalText = '';
+  let finalText = '', heard = '', silenceT = null;
   r.onresult = (e) => {
     let interim = '';
     for (let i = e.resultIndex; i < e.results.length; i++){
       const res = e.results[i];
       if (res.isFinal) finalText += res[0].transcript; else interim += res[0].transcript;
     }
-    interimEl.textContent = (finalText + ' ' + interim).trim();
+    heard = (finalText + ' ' + interim).trim();
+    interimEl.textContent = heard;
+    // stop as soon as you pause, instead of waiting for the browser's own (slow) silence timeout
+    clearTimeout(silenceT);
+    if (heard) silenceT = setTimeout(() => { try { r.stop(); } catch(_){} }, 1000);
   };
   r.onerror = (e) => {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed'){
@@ -444,8 +456,9 @@ function startListening(){
     }
   };
   r.onend = () => {
+    clearTimeout(silenceT);
     recog = null; interimEl.textContent = '';
-    const text = finalText.trim();
+    const text = finalText.trim() || heard;
     if (text) handleUserText(text);
     else { setState('idle'); if (settings.wake) startWake(); }
   };
@@ -458,8 +471,16 @@ function startWake(){
   const r = new Recog();
   r.lang = navigator.language || 'en-GB';
   r.interimResults = true; r.continuous = true;
-  let fired = false;
+  let fired = false, done = false, silenceT = null;
+  const finish = (cmd) => {
+    if (done) return; done = true; clearTimeout(silenceT);
+    r.onend = null; try{ r.abort(); }catch(_){}
+    recog = null; wakeActive = false; interimEl.textContent = '';
+    if (cmd.length > 1) handleUserText(cmd);
+    else startListening();       // just "Jarvis" — wait for the command
+  };
   r.onresult = (e) => {
+    if (done) return;
     for (let i = e.resultIndex; i < e.results.length; i++){
       const res = e.results[i];
       const t = res[0].transcript;
@@ -467,14 +488,10 @@ function startWake(){
       if (!m) continue;
       if (!fired){ fired = true; chime(); setState('listening'); }
       interimEl.textContent = m[1];
-      if (res.isFinal){
-        const cmd = m[1].trim();
-        r.onend = null; try{ r.abort(); }catch(_){}
-        recog = null; wakeActive = false; interimEl.textContent = '';
-        if (cmd.length > 1) handleUserText(cmd);
-        else startListening();       // just "Jarvis" — wait for the command
-        return;
-      }
+      const cmd = m[1].trim();
+      if (res.isFinal) return finish(cmd);
+      clearTimeout(silenceT);
+      silenceT = setTimeout(() => finish(cmd), cmd ? 1100 : 2500);
     }
   };
   r.onerror = (e) => { if (e.error === 'not-allowed'){ settings.wake = false; saveSettings(); refreshWakeBtn(); } };
@@ -731,8 +748,9 @@ async function execTool(name, inp, bubble){
 
 /* ================= brain: Google Gemini (free tier) ================= */
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/';
-let geminiModels = store.get('geminiModels', null);   // candidates, best first
-const resetGeminiModels = () => { geminiModels = null; store.set('geminiModels', null); };
+let geminiModels = store.get('geminiModels2', null);   // { flash:[…], lite:[…] }, best first
+const resetGeminiModels = () => { geminiModels = null; store.set('geminiModels2', null); };
+const saveGeminiModels = () => store.set('geminiModels2', geminiModels);
 const gHeaders = () => ({ 'content-type':'application/json', 'x-goog-api-key': settings.geminiKey });
 
 async function geminiError(res){
@@ -741,7 +759,7 @@ async function geminiError(res){
   err.status = res.status; err.provider = 'gemini'; return err;
 }
 async function pickGeminiModels(signal){
-  if (geminiModels && geminiModels.length) return geminiModels;
+  if (geminiModels && (geminiModels.flash.length || geminiModels.lite.length)) return geminiModels;
   const res = await fetch(GEMINI + 'models?pageSize=200', { headers: gHeaders(), signal });
   if (!res.ok) throw await geminiError(res);
   const j = await res.json();
@@ -752,30 +770,49 @@ async function pickGeminiModels(signal){
   const byVer = (a, b) => ver(b) - ver(a);
   const plainFlash = names.filter(n => /^gemini-\d+(\.\d+)?-flash$/.test(n)).sort(byVer);
   const lite = names.filter(n => /^gemini-\d+(\.\d+)?-flash-lite$/.test(n)).sort(byVer);
-  const other = names.filter(n => /flash/.test(n) && !/image|tts|live|audio|exp|thinking|embed/.test(n)).sort(byVer);
-  // stable versioned Flash models first (less crowded than the newest alias), then the alias, then Lite
-  const list = [...plainFlash.slice(0, 2), ...(names.includes('gemini-flash-latest') ? ['gemini-flash-latest'] : []), ...lite.slice(0, 1), ...other];
-  geminiModels = [...new Set(list)].slice(0, 4);
-  if (!geminiModels.length){ const any = names.find(n => /^gemini/.test(n)); if (any) geminiModels = [any]; }
-  if (!geminiModels.length) throw new Error('No Gemini model is available for this key.');
-  store.set('geminiModels', geminiModels);
+  // stable versioned models first (less crowded than the newest aliases), then the aliases
+  const flash = [...plainFlash.slice(0, 2), ...(names.includes('gemini-flash-latest') ? ['gemini-flash-latest'] : [])];
+  const liteL = [...lite.slice(0, 2), ...(names.includes('gemini-flash-lite-latest') ? ['gemini-flash-lite-latest'] : [])];
+  if (!flash.length && !liteL.length){ const any = names.find(n => /^gemini/.test(n) && !/image|tts|live|audio|embed/.test(n)); if (any) flash.push(any); }
+  if (!flash.length && !liteL.length) throw new Error('No Gemini model is available for this key.');
+  geminiModels = { flash, lite: liteL };
+  saveGeminiModels();
   return geminiModels;
 }
 const wait = (ms, signal) => new Promise((ok, no) => { const t = setTimeout(ok, ms); signal && signal.addEventListener('abort', () => { clearTimeout(t); no(new DOMException('Aborted', 'AbortError')); }, { once:true }); });
 
+// Keep "thinking" to a minimum: it is the main source of delay for a voice assistant.
+const thinkFix = store.get('thinkFix', {});   // model -> 'low' | 'none' when a model rejected a setting
+function thinkingFor(model){
+  const fix = thinkFix[model];
+  if (fix === 'none' || /gemini-(1|2\.0)/.test(model)) return null;
+  if (/gemini-2\.5/.test(model)) return { thinkingBudget: 0 };
+  return { thinkingLevel: fix || (settings.geminiSpeed === 'smart' ? 'low' : 'minimal') };
+}
+
 // Try the best model; on "overloaded" errors retry with backoff, then move to the next model.
 async function geminiPost(path, body, signal){
-  const models = (await pickGeminiModels(signal)).slice();
+  const all = await pickGeminiModels(signal);
+  const models = settings.geminiSpeed === 'smart' ? [...all.flash, ...all.lite] : [...all.lite, ...all.flash];
   let lastErr = null;
   for (const model of models){
     for (let attempt = 0; attempt < 2; attempt++){
-      const res = await fetch(GEMINI + 'models/' + model + ':' + path, { method:'POST', headers: gHeaders(), body: JSON.stringify(body), signal });
+      const think = thinkingFor(model);
+      const sendBody = think ? Object.assign({}, body, { generationConfig: Object.assign({}, body.generationConfig, { thinkingConfig: think }) }) : body;
+      const res = await fetch(GEMINI + 'models/' + model + ':' + path, { method:'POST', headers: gHeaders(), body: JSON.stringify(sendBody), signal });
       if (res.ok){
-        if (geminiModels && geminiModels[0] !== model){ geminiModels = [model, ...geminiModels.filter(m => m !== model)]; store.set('geminiModels', geminiModels); }
+        for (const k of ['flash', 'lite']){
+          const l = geminiModels[k];
+          if (l.includes(model) && l[0] !== model){ geminiModels[k] = [model, ...l.filter(m => m !== model)]; saveGeminiModels(); }
+        }
         return res;
       }
       lastErr = await geminiError(res);
-      if (res.status === 404){ geminiModels = (geminiModels || []).filter(m => m !== model); store.set('geminiModels', geminiModels); break; }
+      if (res.status === 400 && think && /think/i.test(lastErr.message)){
+        thinkFix[model] = think.thinkingLevel === 'minimal' ? 'low' : 'none'; store.set('thinkFix', thinkFix);
+        attempt--; continue;                    // this model wants a different thinking setting: retry straight away
+      }
+      if (res.status === 404){ for (const k of ['flash', 'lite']) geminiModels[k] = geminiModels[k].filter(m => m !== model); saveGeminiModels(); break; }
       if (res.status === 503 || res.status === 500 || res.status === 502 || res.status === 504){
         if (attempt === 0){ hint.textContent = 'Busy — retrying…'; await wait(1200, signal); continue; }
         break;                                  // still busy: try the next model
@@ -1084,7 +1121,7 @@ function showProviderFields(){
   document.querySelectorAll('[data-for]').forEach(el => { el.style.display = el.dataset.for === settings.provider ? '' : 'none'; });
 }
 function openSettings(){
-  $('provider').value = settings.provider; $('geminiKey').value = settings.geminiKey; showProviderFields();
+  $('provider').value = settings.provider; $('geminiSpeed').value = settings.geminiSpeed; $('geminiKey').value = settings.geminiKey; showProviderFields();
   $('apiKey').value = settings.apiKey; $('userName').value = settings.userName; $('depth').value = settings.depth;
   $('webSearch').checked = settings.webSearch; $('rate').value = settings.rate;
   renderMemory(); loadVoices();
@@ -1096,6 +1133,7 @@ $('provider').addEventListener('change', e => { settings.provider = e.target.val
 $('geminiKey').addEventListener('change', e => { settings.geminiKey = e.target.value.trim(); resetGeminiModels(); saveSettings(); updateStatus(); });
 $('apiKey').addEventListener('change', e => { settings.apiKey = e.target.value.trim(); saveSettings(); updateStatus(); });
 $('userName').addEventListener('change', e => { settings.userName = e.target.value.trim(); saveSettings(); });
+$('geminiSpeed').addEventListener('change', e => { settings.geminiSpeed = e.target.value; saveSettings(); });
 $('depth').addEventListener('change', e => { settings.depth = e.target.value; saveSettings(); });
 $('webSearch').addEventListener('change', e => { settings.webSearch = e.target.checked; saveSettings(); });
 $('voice').addEventListener('change', e => { settings.voice = e.target.value; saveSettings(); });
