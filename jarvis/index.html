@@ -851,12 +851,18 @@ function contextLine(){
   return `[Local time: ${d.toLocaleString(undefined, { weekday:'long', year:'numeric', month:'long', day:'numeric', hour:'2-digit', minute:'2-digit' })}; timezone ${Intl.DateTimeFormat().resolvedOptions().timeZone}]\n`;
 }
 
+const STALL_MS = 10000;   // on weak internet a request can hang without failing: give up after this much silence
 async function readSSE(res, onData){
   const reader = res.body.getReader(), dec = new TextDecoder();
-  let buf = '';
+  let buf = '', stalled = false, timer = null;
+  const arm = () => { clearTimeout(timer); timer = setTimeout(() => { stalled = true; reader.cancel().catch(() => {}); }, STALL_MS); };
+  arm();
+  try {
   while (true){
     const { value, done } = await reader.read();
+    if (stalled){ const e = new Error('The connection stalled'); e.network = true; e.stalled = true; e.midStream = true; throw e; }
     if (done) break;
+    arm();
     buf += dec.decode(value, { stream:true }).replace(/\r\n/g, '\n');
     let i;
     while ((i = buf.indexOf('\n\n')) >= 0){
@@ -867,6 +873,7 @@ async function readSSE(res, onData){
       onData(ev);
     }
   }
+  } finally { clearTimeout(timer); }
 }
 
 async function execTool(name, inp, bubble){
@@ -934,16 +941,22 @@ async function geminiPost(path, body, signal){
     for (let attempt = 0; attempt < 2; attempt++){
       const think = thinkingFor(model);
       const sendBody = think ? Object.assign({}, body, { generationConfig: Object.assign({}, body.generationConfig, { thinkingConfig: think }) }) : body;
-      let res;
+      let res, timedOut = false;
+      const ctl = new AbortController();
+      const passAbort = () => ctl.abort();
+      if (signal) signal.addEventListener('abort', passAbort, { once:true });
+      const t = setTimeout(() => { timedOut = true; ctl.abort(); }, STALL_MS);
       try {
-        res = await fetch(GEMINI + 'models/' + model + ':' + path, { method:'POST', headers: gHeaders(), body: JSON.stringify(sendBody), signal });
+        res = await fetch(GEMINI + 'models/' + model + ':' + path, { method:'POST', headers: gHeaders(), body: JSON.stringify(sendBody), signal: ctl.signal });
       } catch (netErr){
-        if (netErr.name === 'AbortError') throw netErr;
+        if (signal && signal.aborted) throw netErr;
+        if (timedOut){ netErr = new Error('Google didn’t answer in time'); netErr.stalled = true; }
         // the connection failed before Google answered (flaky mobile data, or Google dropped it): retry, then try another model
         lastErr = netErr; lastErr.network = true;
+        if (timedOut){ hint.textContent = 'Slow connection — trying again…'; break; }
         if (attempt === 0){ hint.textContent = 'Connection hiccup — retrying…'; await wait(800, signal); continue; }
         break;
-      }
+      } finally { clearTimeout(t); }
       if (turnT){ turnT.calls++; }
       if (res.ok){
         if (turnT) turnT.model = model;
@@ -1002,12 +1015,22 @@ async function webSearch(query){
 }
 
 async function geminiStream(h, onText, signal){
+  for (let attempt = 0; ; attempt++){
+    try { return await geminiStreamOnce(h, onText, signal); }
+    catch (e){
+      if (e.midStream && !e.gotAny && attempt === 0 && !(signal && signal.aborted)){ hint.textContent = 'Slow connection — retrying…'; continue; }
+      throw e;
+    }
+  }
+}
+async function geminiStreamOnce(h, onText, signal){
   const res = await geminiPost('streamGenerateContent?alt=sse', {
     systemInstruction:{ parts:[{ text: systemPrompt() }] },
     contents: h,
     tools:[{ functionDeclarations: geminiFunctions() }]
   }, signal);
   const parts = []; let finish = null, blocked = null;
+  try {
   await readSSE(res, (chunk) => {
     if (chunk.error){ const e = new Error(chunk.error.message || 'Stream error'); e.status = chunk.error.code; e.provider = 'gemini'; throw e; }
     if (chunk.promptFeedback && chunk.promptFeedback.blockReason) blocked = chunk.promptFeedback.blockReason;
@@ -1019,6 +1042,7 @@ async function geminiStream(h, onText, signal){
       if (!p.thought && typeof p.text === 'string' && p.text) onText(p.text);
     }
   });
+  } catch (e){ e.gotAny = parts.length > 0; throw e; }
   return { parts, finish, blocked };
 }
 
@@ -1138,6 +1162,7 @@ const brainName = () => settings.provider === 'claude' ? 'Claude' : 'Gemini';
 function friendlyError(e){
   if (e.name === 'AbortError') return null;
   if (!navigator.onLine) return 'Your phone looks offline. Check Wi-Fi or mobile data and try again.';
+  if (e.stalled) return `Your internet is too slow right now — ${brainName()} didn’t answer in time (I tried again too). Try once more, or move closer to the Wi-Fi.`;
   if (e.network || (e instanceof TypeError && /load failed|failed to fetch|networkerror|network connection|network error/i.test(e.message)))
     return `I couldn’t get through to ${brainName()} — the connection dropped (I retried a few times). Try again in a moment; if it keeps happening, try switching between Wi-Fi and mobile data.` + (e.message ? ' [' + e.message + ']' : '');
   if (!e.provider) return 'Something went wrong inside Jarvis: ' + e.message + '. Please send me a screenshot of this.';
@@ -1166,12 +1191,13 @@ function showTiming(bubble, T){
     if (T.first) bits.push('first word ' + sec(T.first - T.start));
     bits.push('done ' + sec(T.end - T.start));
     if (T.voice) bits.push('voice ' + sec(T.voice - T.start));
+    else if (T.voiceFail) bits.push('voice didn’t start');
     if (T.calls > 1) bits.push(T.calls + ' requests');
     if (T.model) bits.push(T.model.replace(/^gemini-/, ''));
     el.textContent = '⏱ ' + bits.join(' · ');
   };
   render(); bubble.appendChild(el); scrollLog();
-  if (!T.voice && !settings.muted){ const iv = setInterval(() => { if (T.voice){ render(); clearInterval(iv); } }, 300); setTimeout(() => clearInterval(iv), 15000); }
+  if (!T.voice && !settings.muted && synth){ const iv = setInterval(() => { if (T.voice){ render(); clearInterval(iv); } }, 300); setTimeout(() => { clearInterval(iv); if (!T.voice){ T.voiceFail = true; render(); } }, 8000); }
 }
 
 async function handleUserText(text){
@@ -1248,6 +1274,14 @@ function chip(bubble, name, inp){
 
 /* ================= input wiring ================= */
 let lastInputWasVoice = false;
+let speechUnlocked = false;
+function unlockSpeech(){
+  // iOS Safari ignores speech that wasn't started from a tap. Speaking a silent utterance during a tap unlocks it for the page.
+  if (speechUnlocked || !synth) return;
+  try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; synth.speak(u); speechUnlocked = true; } catch(e){}
+}
+document.addEventListener('touchend', unlockSpeech, { passive:true });
+document.addEventListener('click', unlockSpeech);
 core.addEventListener('click', () => {
   if (actx && actx.state === 'suspended') actx.resume();
   if (state === 'speaking'){ stopSpeaking(); setState('idle'); if (settings.wake) startWake(); return; }
