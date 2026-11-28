@@ -279,6 +279,8 @@
       <input type="range" id="rate" min="0.7" max="1.4" step="0.05">
       <button class="btn" id="testVoice" type="button">Test</button>
     </div>
+    <button class="btn primary" id="jarvisVoice" type="button" style="margin-top:12px;width:100%">Use the Jarvis voice</button>
+    <small id="voiceTip"></small>
   </div>
 
   <div class="field">
@@ -306,7 +308,7 @@ const store = {
   set(k, v){ try{ localStorage.setItem(LS+k, JSON.stringify(v)); }catch(e){} }
 };
 const settings = Object.assign({
-  provider:'gemini', geminiKey:'', geminiSpeed:'fast', apiKey:'', userName:'', depth:'low', webSearch:true, showTimes:true, voice:'', rate:1.0, muted:false, wake:false
+  provider:'gemini', geminiKey:'', geminiSpeed:'fast', apiKey:'', userName:'', depth:'low', webSearch:true, showTimes:true, pitch:0.92, voiceManual:false, voice:'', rate:1.0, muted:false, wake:false
 }, store.get('settings', {}));
 const saveSettings = () => store.set('settings', settings);
 let memory = store.get('memory', []);           // [{text, at}]
@@ -376,8 +378,17 @@ function scrollLog(){ logEl.scrollTop = logEl.scrollHeight; }
 /* ================= speech synthesis ================= */
 const synth = window.speechSynthesis;
 let voices = [];
+// Best British male "butler" voices first; Enhanced/Premium (downloaded) versions sound far more natural
+const JARVIS_VOICES = [/Arthur.*(Premium|Enhanced)/i, /Daniel.*(Premium|Enhanced)/i, /Oliver.*(Premium|Enhanced)/i, /Microsoft Ryan.*Natural/i, /Microsoft (Thomas|George).*Natural/i,
+  /Google UK English Male/i, /Arthur/i, /Daniel/i, /Oliver/i, /Microsoft (Ryan|George)/i, /en-GB.*male/i];
+function bestJarvisVoice(){
+  for (const p of JARVIS_VOICES){ const v = voices.find(v => p.test(v.name)); if (v) return v; }
+  return voices.find(v => /en-GB/i.test(v.lang)) || null;
+}
+const isGoodVoice = v => /Premium|Enhanced|Natural/i.test(v.name);
 function pickDefaultVoice(){
-  const prefs = [/Daniel/i, /en-GB.*male/i, /Google UK English Male/i, /Arthur/i, /Oliver/i, /en-GB/i, /en-AU/i, /en-US/i];
+  const j = bestJarvisVoice(); if (j) return j;
+  const prefs = [/en-GB/i, /en-AU/i, /en-US/i];
   for (const p of prefs){ const v = voices.find(v => p.test(v.name) || p.test(v.lang + ' ' + v.name)); if (v) return v; }
   return voices[0];
 }
@@ -387,7 +398,8 @@ function loadVoices(){
   const sel = $('voice'); sel.innerHTML = '';
   if (!voices.length){ sel.innerHTML = '<option value="">Default voice</option>'; return; }
   const def = pickDefaultVoice();
-  if (!settings.voice && def) settings.voice = def.name;
+  // use the best voice unless you picked one yourself (and upgrade if you've since downloaded a better one)
+  if (def && (!settings.voice || (!settings.voiceManual && settings.voice !== def.name))){ settings.voice = def.name; saveSettings(); }
   for (const v of voices){
     const o = document.createElement('option'); o.value = v.name; o.textContent = `${v.name} (${v.lang})`;
     if (v.name === settings.voice) o.selected = true; sel.appendChild(o);
@@ -415,7 +427,7 @@ function pumpSpeech(){
   speaking = true;
   const u = new SpeechSynthesisUtterance(speechQ.shift());
   const v = voices.find(v => v.name === settings.voice); if (v){ u.voice = v; u.lang = v.lang; }
-  u.rate = settings.rate; u.pitch = 0.95;
+  u.rate = settings.rate; u.pitch = settings.pitch;
   const next = () => { speaking = false; if (speechQ.length) pumpSpeech(); else onSpeechIdle(); };
   u.onstart = () => { if (turnT && !turnT.voice) turnT.voice = performance.now(); };
   u.onend = next; u.onerror = next;
@@ -1176,7 +1188,7 @@ function openSettings(){
   $('provider').value = settings.provider; $('geminiSpeed').value = settings.geminiSpeed; $('geminiKey').value = settings.geminiKey; showProviderFields();
   $('apiKey').value = settings.apiKey; $('userName').value = settings.userName; $('depth').value = settings.depth;
   $('webSearch').checked = settings.webSearch; $('showTimes').checked = settings.showTimes; $('rate').value = settings.rate;
-  renderMemory(); loadVoices();
+  renderMemory(); loadVoices(); voiceTip();
   $('sheet').classList.add('open'); $('sheetBg').classList.add('open');
 }
 function closeSettings(){ $('sheet').classList.remove('open'); $('sheetBg').classList.remove('open'); }
@@ -1189,7 +1201,26 @@ $('geminiSpeed').addEventListener('change', e => { settings.geminiSpeed = e.targ
 $('depth').addEventListener('change', e => { settings.depth = e.target.value; saveSettings(); });
 $('webSearch').addEventListener('change', e => { settings.webSearch = e.target.checked; saveSettings(); });
 $('showTimes').addEventListener('change', e => { settings.showTimes = e.target.checked; saveSettings(); document.querySelectorAll('.timing').forEach(el => el.style.display = settings.showTimes ? '' : 'none'); });
-$('voice').addEventListener('change', e => { settings.voice = e.target.value; saveSettings(); });
+$('voice').addEventListener('change', e => { settings.voice = e.target.value; settings.voiceManual = true; saveSettings(); voiceTip(); });
+function voiceTip(){
+  const v = voices.find(v => v.name === settings.voice);
+  const ios = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document;
+  let t = 'The Jarvis voice is a calm British male voice, slightly lower and unhurried.';
+  if (!v || !isGoodVoice(v)){
+    t += ios
+      ? ' For a much more natural sound, download a better voice on your iPhone: Settings → Accessibility → Spoken Content (or Read & Speak) → Voices → English → Arthur or Daniel → pick the Enhanced or Premium version. Then close and reopen Jarvis and tap this button again.'
+      : ' For a more natural sound, use Chrome or Edge, which include better British voices, or install an Enhanced/Natural British English voice in your system’s speech settings.';
+  } else t += ' You’re using a high-quality voice.';
+  $('voiceTip').textContent = t;
+}
+$('jarvisVoice').onclick = () => {
+  loadVoices();
+  const v = bestJarvisVoice();
+  if (v) settings.voice = v.name;
+  settings.voiceManual = false; settings.rate = 1.0; settings.pitch = 0.92; settings.muted = false;
+  saveSettings(); refreshMute(); openSettings();
+  stopSpeaking(); speak(`At your service${settings.userName ? ', ' + settings.userName : ''}. All systems are online and ready when you are.`);
+};
 $('rate').addEventListener('input', e => { settings.rate = parseFloat(e.target.value); saveSettings(); });
 $('testVoice').onclick = () => { const was = settings.muted; settings.muted = false; stopSpeaking(); speak(`Good ${new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 18 ? 'afternoon' : 'evening'}${settings.userName ? ', ' + settings.userName : ''}. All systems are online.`); settings.muted = was; };
 $('clearChat').onclick = () => { if (!confirm('Clear the conversation?')) return; transcript = []; hist.claude = hist.gemini = null; store.set('chat', []); logEl.innerHTML = ''; greet(); };
