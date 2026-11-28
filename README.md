@@ -43,6 +43,6 @@ A voice assistant in [`jarvis/`](jarvis), published at `https://<your-username>.
 - **Talk**: tap the glowing core (or press Space) and speak. Replies are spoken aloud and shown on screen. Tap again to interrupt.
 - **Hands-free**: the waveform button turns on wake-word mode. Say “Jarvis, …” while the app is open on screen.
 - **Does things**: timers (“set a pasta timer for 8 minutes”), remembers facts you ask it to keep, opens links, and can search the web for current info.
-- **Brain**: Claude, using your own Anthropic API key (Settings). Thinking depth, voice and speaking speed are adjustable.
+- **Brain**: Google Gemini on its free tier by default. Get a free key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) (no card) and paste it into Settings. You can switch to Claude in Settings if you have Anthropic API credit.
 
-Voice input works in Chrome, Edge and Safari; Firefox can type only. The key, memories and conversation stay on the device. Messages go only to Anthropic.
+Voice input works in Chrome, Edge and Safari; Firefox can type only. The key, memories and conversation stay on the device. Messages go only to the brain you picked (Google or Anthropic).

@@ -218,9 +218,23 @@
   <h2>Settings <span class="spacer"></span><button class="btn" id="closeSettings" type="button">Done</button></h2>
 
   <div class="field">
+    <label for="provider">Brain</label>
+    <select id="provider">
+      <option value="gemini">Google Gemini — free</option>
+      <option value="claude">Claude — paid API credit</option>
+    </select>
+  </div>
+
+  <div class="field" data-for="gemini">
+    <label for="geminiKey">Gemini API key</label>
+    <input type="password" id="geminiKey" placeholder="AIza…" autocomplete="off" spellcheck="false">
+    <small>Free, no card needed. Go to <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>, sign in with Google, tap <b>Create API key</b>, and paste it here. The free tier has a per-minute and daily limit, and Google may use free-tier chats to improve its products. The key is stored only on this device.</small>
+  </div>
+
+  <div class="field" data-for="claude">
     <label for="apiKey">Anthropic API key</label>
     <input type="password" id="apiKey" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
-    <small>Jarvis's brain is Claude. Make a key at <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a> and paste it here. It's stored only on this device and sent only to Anthropic.</small>
+    <small>Make a key at <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>. Needs prepaid API credit (separate from a Claude.ai subscription). Stored only on this device.</small>
   </div>
 
   <div class="field">
@@ -228,7 +242,7 @@
     <input type="text" id="userName" placeholder="e.g. Alex, or “sir”, or leave blank">
   </div>
 
-  <div class="field">
+  <div class="field" data-for="claude">
     <label for="depth">Thinking depth</label>
     <select id="depth">
       <option value="low">Quick — fastest replies</option>
@@ -277,7 +291,7 @@ const store = {
   set(k, v){ try{ localStorage.setItem(LS+k, JSON.stringify(v)); }catch(e){} }
 };
 const settings = Object.assign({
-  apiKey:'', userName:'', depth:'low', webSearch:true, voice:'', rate:1.0, muted:false, wake:false
+  provider:'gemini', geminiKey:'', apiKey:'', userName:'', depth:'low', webSearch:true, voice:'', rate:1.0, muted:false, wake:false
 }, store.get('settings', {}));
 const saveSettings = () => store.set('settings', settings);
 let memory = store.get('memory', []);           // [{text, at}]
@@ -303,7 +317,7 @@ function setState(s, text){
 }
 function updateStatus(){
   const dot = $('statusDot'), t = $('statusText');
-  if (!settings.apiKey){ dot.className='dot warn'; t.textContent='Needs API key'; return; }
+  if (!hasKey()){ dot.className='dot warn'; t.textContent='Needs API key'; return; }
   if (!navigator.onLine){ dot.className='dot warn'; t.textContent='No connection'; return; }
   dot.className='dot on';
   t.textContent = settings.wake && wakeActive ? 'Hands-free' : 'Online';
@@ -409,7 +423,7 @@ let recog = null, wakeActive = false, followUp = false;
 
 function startListening(){
   if (!recogSupported){ addMsg('sys', 'Voice input isn’t supported in this browser — try Chrome, Edge or Safari. You can still type.'); input.focus(); return; }
-  if (!settings.apiKey){ openSettings(); return; }
+  if (!hasKey()){ openSettings(); return; }
   stopRecog(); stopSpeaking();
   const r = new Recog();
   r.lang = navigator.language || 'en-GB';
@@ -587,6 +601,7 @@ const TOOLS = [
 ];
 
 function validate(name, inp){
+  if (name === 'web_search') return (inp && typeof inp.query === 'string') ? null : 'Field "query" must be a string';
   const tool = TOOLS.find(t => t.name === name);
   if (!tool) return 'Unknown tool';
   if (!inp || typeof inp !== 'object') return 'Input must be an object';
@@ -634,41 +649,36 @@ function runTool(name, inp, bubble){
   throw new Error('Unknown tool');
 }
 
-/* ================= Claude: conversation ================= */
-const MODEL = 'claude-opus-5-5';
-let history = [];             // full API content blocks for this session
+/* ================= conversation (shared) ================= */
 let busy = false, abortCtl = null;
 
-// restore a light text-only transcript for display + context
-const savedChat = store.get('chat', []);  // [{role, text}]
-function persistChat(){
-  const out = [];
-  for (const m of history){
-    const text = typeof m.content === 'string' ? m.content
-      : m.content.filter(b => b.type === 'text').map(b => b.text).join('');
-    if (!text.trim()) continue;
-    if (m.role === 'user' && m.content.some && m.content.some(b => b.type === 'tool_result')) continue;
-    const clean = m.role === 'user' ? text.replace(/^\[[^\]]*\]\n/, '') : text;
-    const last = out[out.length-1];
-    if (last && last.role === m.role) last.text += (m.role === 'assistant' ? ' ' : '\n') + clean;
-    else out.push({ role: m.role, text: clean });
-  }
-  store.set('chat', out.slice(-30));
-}
-function seedFromSaved(){
-  // text-only history: valid alternating turns starting with user
+// text-only transcript, kept between sessions and shared by both brains
+let transcript = store.get('chat', []);  // [{role:'user'|'assistant', text}]
+const saveTranscript = () => { transcript = transcript.slice(-30); store.set('chat', transcript); };
+for (const m of transcript) addMsg(m.role === 'user' ? 'user' : 'bot', m.text);
+
+function textSeed(){
+  // alternating turns starting with user and ending with assistant
   const h = [];
-  for (const m of savedChat){
+  for (const m of transcript){
     const last = h[h.length-1];
-    if (last && last.role === m.role){ last.content[0].text += '\n' + m.text; continue; }
+    if (last && last.role === m.role){ last.text += '\n' + m.text; continue; }
     if (!h.length && m.role !== 'user') continue;
-    h.push({ role: m.role, content: [{ type:'text', text: m.text }] });
+    h.push({ role: m.role, text: m.text });
   }
   while (h.length && h[h.length-1].role === 'user') h.pop();
   return h;
 }
-history = seedFromSaved();
-for (const m of savedChat) addMsg(m.role === 'user' ? 'user' : 'bot', m.text);
+// each brain keeps its own native history for this session, seeded from the transcript
+const hist = { claude:null, gemini:null };
+function getHist(p){
+  if (!hist[p] || hist[p].length > 60){
+    hist[p] = p === 'claude'
+      ? textSeed().map(m => ({ role:m.role, content:[{ type:'text', text:m.text }] }))
+      : textSeed().map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts:[{ text:m.text }] }));
+  }
+  return hist[p];
+}
 
 function systemPrompt(){
   const name = settings.userName.trim();
@@ -680,7 +690,7 @@ Your replies are usually spoken aloud by text-to-speech, so:
 - Avoid tables and heavy formatting. Short bullet lists are fine when they genuinely help. Never read out URLs; use show_link for links.
 - Say numbers, times and units the way a person would say them.
 
-You can set timers, remember things about the user, and show links using your tools. When a request needs a tool, call it, then confirm in a few words. If you can't do something on the device (send texts, make calls, control smart-home devices), say so briefly and offer the closest thing you can do, such as a link.`;
+You can set timers, remember things about the user, and show links using your tools${settings.webSearch ? ', and search the web for anything current (news, weather, sports, prices, opening hours)' : ''}. When a request needs a tool, call it, then confirm in a few words. If you can't do something on the device (send texts, make calls, control smart-home devices), say so briefly and offer the closest thing you can do, such as a link.`;
   if (name) s += `\n\nAddress the user as "${name}" occasionally, not in every reply.`;
   if (memory.length) s += `\n\nThings you know about the user (saved memories):\n` + memory.map(m => '- ' + m.text).join('\n');
   return s;
@@ -691,19 +701,150 @@ function contextLine(){
   return `[Local time: ${d.toLocaleString(undefined, { weekday:'long', year:'numeric', month:'long', day:'numeric', hour:'2-digit', minute:'2-digit' })}; timezone ${Intl.DateTimeFormat().resolvedOptions().timeZone}]\n`;
 }
 
-async function streamOnce(onText, signal){
+async function readSSE(res, onData){
+  const reader = res.body.getReader(), dec = new TextDecoder();
+  let buf = '';
+  while (true){
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream:true }).replace(/\r\n/g, '\n');
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0){
+      const chunk = buf.slice(0, i); buf = buf.slice(i+2);
+      const data = chunk.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5).trim()).join('');
+      if (!data || data === '[DONE]') continue;
+      let ev; try { ev = JSON.parse(data); } catch(e){ continue; }
+      onData(ev);
+    }
+  }
+}
+
+async function execTool(name, inp, bubble){
+  const bad = validate(name, inp);
+  if (bad) return { out: bad, isErr: true };
+  try {
+    const out = name === 'web_search' ? await webSearch(inp.query) : runTool(name, inp, bubble);
+    chip(bubble, name, inp);
+    return { out, isErr: false };
+  } catch(e){ return { out: 'Error: ' + e.message, isErr: true }; }
+}
+
+/* ================= brain: Google Gemini (free tier) ================= */
+const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/';
+let geminiModel = store.get('geminiModel', null);
+const gHeaders = () => ({ 'content-type':'application/json', 'x-goog-api-key': settings.geminiKey });
+
+async function geminiError(res){
+  let j = null; try { j = await res.json(); } catch(e){}
+  const err = new Error((j && j.error && j.error.message) || ('HTTP ' + res.status));
+  err.status = res.status; err.provider = 'gemini'; return err;
+}
+async function pickGeminiModel(signal){
+  if (geminiModel) return geminiModel;
+  const res = await fetch(GEMINI + 'models?pageSize=200', { headers: gHeaders(), signal });
+  if (!res.ok) throw await geminiError(res);
+  const j = await res.json();
+  const names = (j.models || [])
+    .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+    .map(m => m.name.replace(/^models\//, ''));
+  const ver = n => parseFloat((n.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1] || 0);
+  const plainFlash = names.filter(n => /^gemini-\d+(\.\d+)?-flash$/.test(n)).sort((a,b) => ver(b) - ver(a));
+  const anyFlash = names.filter(n => /flash/.test(n) && !/lite|image|tts|live|audio|exp|preview|thinking/.test(n)).sort((a,b) => ver(b) - ver(a));
+  geminiModel = names.includes('gemini-flash-latest') ? 'gemini-flash-latest' : (plainFlash[0] || anyFlash[0] || names.find(n => /^gemini/.test(n)));
+  if (!geminiModel) throw new Error('No Gemini model is available for this key.');
+  store.set('geminiModel', geminiModel);
+  return geminiModel;
+}
+async function geminiPost(path, body, signal){
+  for (let attempt = 0; attempt < 2; attempt++){
+    const model = await pickGeminiModel(signal);
+    const res = await fetch(GEMINI + 'models/' + model + ':' + path, { method:'POST', headers: gHeaders(), body: JSON.stringify(body), signal });
+    if (res.status === 404 && attempt === 0){ geminiModel = null; store.set('geminiModel', null); continue; } // model retired: pick again
+    if (!res.ok) throw await geminiError(res);
+    return res;
+  }
+}
+
+const UPPER = { string:'STRING', integer:'INTEGER', number:'NUMBER', boolean:'BOOLEAN', object:'OBJECT' };
+function geminiFunctions(){
+  const fns = TOOLS.map(t => ({
+    name: t.name, description: t.description,
+    parameters: { type:'OBJECT', required: t.input_schema.required,
+      properties: Object.fromEntries(Object.entries(t.input_schema.properties).map(([k, v]) => [k, Object.assign({ type: UPPER[v.type] }, v.description ? { description: v.description } : {})])) }
+  }));
+  if (settings.webSearch) fns.push({
+    name:'web_search',
+    description:'Search the web for current information: news, weather, sports scores, prices, opening hours, anything after your training data. Returns a short summary with sources.',
+    parameters:{ type:'OBJECT', required:['query'], properties:{ query:{ type:'STRING', description:'What to look up, as a search query.' } } }
+  });
+  return fns;
+}
+
+// web search runs as its own small Gemini request with Google Search grounding
+async function webSearch(query){
+  const res = await geminiPost('generateContent', {
+    contents:[{ role:'user', parts:[{ text: contextLine() + 'Search the web and give a concise, factual answer with the key facts, figures and dates for: ' + query }] }],
+    tools:[{ googleSearch:{} }]
+  }, abortCtl && abortCtl.signal);
+  const j = await res.json();
+  const c = j.candidates && j.candidates[0];
+  const text = ((c && c.content && c.content.parts) || []).map(p => p.text || '').join('').trim();
+  const sources = ((c && c.groundingMetadata && c.groundingMetadata.groundingChunks) || [])
+    .map(g => g.web && g.web.title).filter(Boolean).slice(0, 4);
+  if (!text) throw new Error('No results');
+  return text + (sources.length ? '\nSources: ' + sources.join(', ') : '');
+}
+
+async function geminiStream(h, onText, signal){
+  const res = await geminiPost('streamGenerateContent?alt=sse', {
+    systemInstruction:{ parts:[{ text: systemPrompt() }] },
+    contents: h,
+    tools:[{ functionDeclarations: geminiFunctions() }]
+  }, signal);
+  const parts = []; let finish = null, blocked = null;
+  await readSSE(res, (chunk) => {
+    if (chunk.error){ const e = new Error(chunk.error.message || 'Stream error'); e.status = chunk.error.code; e.provider = 'gemini'; throw e; }
+    if (chunk.promptFeedback && chunk.promptFeedback.blockReason) blocked = chunk.promptFeedback.blockReason;
+    const c = chunk.candidates && chunk.candidates[0];
+    if (!c) return;
+    if (c.finishReason) finish = c.finishReason;
+    for (const p of (c.content && c.content.parts) || []){
+      parts.push(p);                                   // keep every part as sent (thought signatures must go back unchanged)
+      if (!p.thought && typeof p.text === 'string' && p.text) onText(p.text);
+    }
+  });
+  return { parts, finish, blocked };
+}
+
+async function geminiTurn(h, userText, onText, bubble, signal, said){
+  h.push({ role:'user', parts:[{ text: contextLine() + userText }] });
+  for (let step = 0; step < 8; step++){
+    const r = await geminiStream(h, onText, signal);
+    if (r.blocked || (!r.parts.length && /SAFETY|PROHIBITED|BLOCK|RECITATION/.test(r.finish || ''))){
+      if (!said()) onText('I’m not able to help with that one.');
+      h.push({ role:'model', parts:[{ text: said() || 'I’m not able to help with that one.' }] });
+      return;
+    }
+    h.push({ role:'model', parts: r.parts.length ? r.parts : [{ text: said() || '…' }] });
+    const calls = r.parts.filter(p => p.functionCall);
+    if (!calls.length) return;
+    const responses = [];
+    for (const p of calls){
+      const fc = p.functionCall;
+      const { out, isErr } = await execTool(fc.name, fc.args || {}, bubble);
+      responses.push({ functionResponse: Object.assign({ name: fc.name, response: isErr ? { error: out } : { result: out } }, fc.id ? { id: fc.id } : {}) });
+    }
+    h.push({ role:'user', parts: responses });
+    if (said() && !/\s$/.test(said())) onText(' ');
+  }
+}
+
+/* ================= brain: Claude (paid API) ================= */
+const MODEL = 'claude-opus-5-5';
+
+async function claudeStream(h, onText, signal){
   const tools = TOOLS.slice();
   if (settings.webSearch) tools.push({ type:'web_search_20260209', name:'web_search', max_uses:3 });
-  const body = {
-    model: MODEL,
-    max_tokens: 64000,
-    stream: true,
-    system: systemPrompt(),
-    tools,
-    output_config: { effort: settings.depth },
-    fallbacks: 'default',
-    messages: history
-  };
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method:'POST', signal,
     headers:{
@@ -713,22 +854,26 @@ async function streamOnce(onText, signal){
       'anthropic-beta':'server-side-fallback-2026-07-01',
       'anthropic-dangerous-direct-browser-access':'true'
     },
-    body: JSON.stringify(body)
+    body: JSON.stringify({
+      model: MODEL, max_tokens: 64000, stream: true,
+      system: systemPrompt(), tools,
+      output_config: { effort: settings.depth },
+      fallbacks: 'default',
+      messages: h
+    })
   });
   if (!res.ok){
     let detail = ''; try { const j = await res.json(); detail = j.error && j.error.message || ''; } catch(e){}
-    const err = new Error(detail || ('HTTP ' + res.status)); err.status = res.status; throw err;
+    const err = new Error(detail || ('HTTP ' + res.status)); err.status = res.status; err.provider = 'claude'; throw err;
   }
-
-  const reader = res.body.getReader(), dec = new TextDecoder();
-  let buf = '', msg = null;
+  let msg = null;
   const partial = {};  // index -> json string for tool inputs
-  const handle = (ev) => {
+  await readSSE(res, (ev) => {
     switch (ev.type){
       case 'message_start': msg = ev.message; msg.content = []; break;
       case 'content_block_start': {
         const b = ev.content_block;
-        if (b.type === 'tool_use' || b.type === 'server_tool_use'){ partial[ev.index] = ''; }
+        if (b.type === 'tool_use' || b.type === 'server_tool_use') partial[ev.index] = '';
         msg.content[ev.index] = b; break;
       }
       case 'content_block_delta': {
@@ -749,47 +894,68 @@ async function streamOnce(onText, signal){
         }
         break;
       }
-      case 'message_delta': Object.assign(msg, ev.delta); if (ev.usage) msg.usage = Object.assign(msg.usage||{}, ev.usage); break;
-      case 'error': { const e = new Error(ev.error && ev.error.message || 'Stream error'); e.status = 'stream'; throw e; }
+      case 'message_delta': Object.assign(msg, ev.delta); break;
+      case 'error': { const e = new Error(ev.error && ev.error.message || 'Stream error'); e.status = 'stream'; e.provider = 'claude'; throw e; }
     }
-  };
-  while (true){
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream:true });
-    let i;
-    while ((i = buf.indexOf('\n\n')) >= 0){
-      const chunk = buf.slice(0, i); buf = buf.slice(i+2);
-      const data = chunk.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5).trim()).join('');
-      if (!data) continue;
-      let ev; try { ev = JSON.parse(data); } catch(e){ continue; }
-      handle(ev);
-    }
-  }
+  });
   if (!msg) throw new Error('Empty response');
   msg.content = msg.content.filter(Boolean);
   return msg;
 }
 
+async function claudeTurn(h, userText, onText, bubble, signal, said){
+  h.push({ role:'user', content:[{ type:'text', text: contextLine() + userText }] });
+  for (let step = 0; step < 10; step++){
+    const msg = await claudeStream(h, onText, signal);
+    h.push({ role:'assistant', content: msg.content.map(b => { const c = Object.assign({}, b); delete c._invalid; return c; }) });
+    if (msg.stop_reason === 'tool_use'){
+      const results = [];
+      for (const b of msg.content){
+        if (b.type !== 'tool_use') continue;
+        const r = b._invalid ? { out:'INVALID_JSON: the tool input was not valid JSON. Try again.', isErr:true } : await execTool(b.name, b.input, bubble);
+        results.push({ type:'tool_result', tool_use_id: b.id, content: r.out, is_error: r.isErr || undefined });
+      }
+      h.push({ role:'user', content: results });
+      if (said() && !/\s$/.test(said())) onText(' ');
+      continue;
+    }
+    if (msg.stop_reason === 'pause_turn') continue;
+    if (msg.stop_reason === 'refusal' && !said()) onText('I’m not able to help with that one.');
+    return;
+  }
+}
+
+/* ================= running a turn ================= */
+const hasKey = () => settings.provider === 'claude' ? !!settings.apiKey : !!settings.geminiKey;
+const brainName = () => settings.provider === 'claude' ? 'Claude' : 'Gemini';
+
 function friendlyError(e){
   if (e.name === 'AbortError') return null;
-  if (e.status === 401) return 'Your API key was rejected. Check it in Settings (make a new one at console.anthropic.com).';
+  if (!navigator.onLine || e instanceof TypeError) return 'I can’t reach the internet right now.';
+  if (e.provider === 'gemini'){
+    if (/API key not valid|API_KEY_INVALID/i.test(e.message) || e.status === 401 || e.status === 403) return 'Google rejected the Gemini key. Check it in Settings (get a free one at aistudio.google.com/apikey).';
+    if (e.status === 429) return 'That’s the free Gemini limit for now. Wait a minute and try again (there’s also a daily cap that resets overnight).';
+    if (/location is not supported|not available in your country/i.test(e.message)) return 'Google’s free Gemini API isn’t available in your region.';
+    if (e.status === 503 || e.status === 500) return 'Gemini is busy at the moment. Try again shortly.';
+    return 'Something went wrong: ' + e.message;
+  }
+  if (e.status === 401) return 'Your Anthropic key was rejected. Check it in Settings.';
   if (e.status === 429) return 'Too many requests right now — give it a moment and try again.';
   if (e.status === 529 || e.status === 503) return 'Claude is busy at the moment. Try again shortly.';
-  if (e.status === 400 && /credit|billing/i.test(e.message)) return 'Your Anthropic account is out of credit. Add billing at console.anthropic.com.';
-  if (!navigator.onLine || e instanceof TypeError) return 'I can’t reach the internet right now.';
+  if (e.status === 400 && /credit|billing/i.test(e.message)) return 'Your Anthropic account is out of credit. Switch the brain to Gemini (free) in Settings, or add credit at console.anthropic.com.';
   return 'Something went wrong: ' + e.message;
 }
 
 async function handleUserText(text){
   text = text.trim(); if (!text) return;
-  if (!settings.apiKey){ addMsg('user', text); addMsg('sys', 'Add your Anthropic API key in Settings so I can think.'); openSettings(); return; }
+  if (!hasKey()){ addMsg('user', text); addMsg('sys', `Add your ${brainName()} API key in Settings so I can think.`); openSettings(); return; }
   if (busy){ abortCtl && abortCtl.abort(); }
   stopRecog(); stopSpeaking();
   addMsg('user', text);
 
-  const startLen = history.length;
-  history.push({ role:'user', content:[{ type:'text', text: contextLine() + text }] });
+  const provider = settings.provider;
+  const h = getHist(provider);
+  const startLen = h.length;
 
   busy = true; sendBtn.disabled = true; setState('thinking');
   abortCtl = new AbortController();
@@ -811,40 +977,17 @@ async function handleUserText(text){
     if (/\n\n/.test(sentenceBuf)) { const parts = sentenceBuf.split(/\n\n/); sentenceBuf = parts.pop(); parts.forEach(p => speak(p)); }
     flushSpeech(false);
   };
+  const said = () => shown;
 
   try {
-    for (let step = 0; step < 10; step++){
-      const msg = await streamOnce(onText, abortCtl.signal);
-      history.push({ role:'assistant', content: msg.content.map(b => { const c = Object.assign({}, b); delete c._invalid; return c; }) });
-
-      if (msg.stop_reason === 'tool_use'){
-        const results = [];
-        for (const b of msg.content){
-          if (b.type !== 'tool_use') continue;
-          let out, isErr = false;
-          const bad = b._invalid ? 'INVALID_JSON: the tool input was not valid JSON. Try again.' : validate(b.name, b.input);
-          if (bad){ out = bad; isErr = true; }
-          else {
-            try { out = runTool(b.name, b.input, bubble); chip(bubble, b.name, b.input); }
-            catch(e){ out = 'Error: ' + e.message; isErr = true; }
-          }
-          results.push({ type:'tool_result', tool_use_id: b.id, content: out, is_error: isErr || undefined });
-        }
-        history.push({ role:'user', content: results });
-        if (shown && !/\s$/.test(shown)) onText(' ');
-        continue;
-      }
-      if (msg.stop_reason === 'pause_turn') continue;
-      if (msg.stop_reason === 'refusal'){
-        const t = 'I’m not able to help with that one.'; if (!shown) onText(t);
-      }
-      break;
-    }
+    await (provider === 'claude' ? claudeTurn : geminiTurn)(h, text, onText, bubble, abortCtl.signal, said);
     flushSpeech(true);
     if (!shown.trim()) bodyEl.innerHTML = md('Done.');
-    persistChat();
+    transcript.push({ role:'user', text }, { role:'assistant', text: shown.trim() || 'Done.' });
+    saveTranscript();
+    hist[provider === 'claude' ? 'gemini' : 'claude'] = null;   // the other brain re-reads the transcript if you switch
   } catch (e){
-    history.length = startLen;   // drop the failed turn so history stays valid
+    h.length = startLen;   // drop the failed turn so history stays valid
     const fe = friendlyError(e);
     if (!shown) bubble.remove();
     if (fe){ addMsg('err', fe); setState('error'); setTimeout(() => state === 'error' && setState('idle'), 2500); }
@@ -852,9 +995,7 @@ async function handleUserText(text){
   } finally {
     bodyEl.classList.remove('typing');
     busy = false; sendBtn.disabled = false; abortCtl = null;
-    // keep the in-memory transcript bounded; restart from text-only if it grows large
-    if (history.length > 60){ persistChat(); savedChat.splice(0, savedChat.length, ...store.get('chat', [])); history = seedFromSaved(); }
-    // ask a follow-up? keep the mic open if the reply ends with a question in voice mode
+    // keep the mic open if the reply ends with a question in voice mode
     followUp = lastInputWasVoice && /\?\s*$/.test(shown.trim()) && !settings.muted;
     if (!speaking && !speechQ.length){
       if (state !== 'error') setState('idle');
@@ -864,7 +1005,7 @@ async function handleUserText(text){
   }
 }
 function chip(bubble, name, inp){
-  const labels = { set_timer: `⏱ timer · ${inp.label}`, cancel_timer:'⏱ timer cancelled', remember:'◆ remembered', forget:'◇ forgotten', show_link:'↗ link' };
+  const labels = { set_timer: `⏱ timer · ${inp.label}`, cancel_timer:'⏱ timer cancelled', remember:'◆ remembered', forget:'◇ forgotten', show_link:'↗ link', web_search:'⌕ searched the web' };
   if (!labels[name] || name === 'show_link') return;
   const c = document.createElement('div'); c.className = 'tool-chip'; c.textContent = labels[name];
   bubble.insertBefore(c, bubble.querySelector('.body'));
@@ -916,7 +1057,11 @@ function renderMemory(){
     ul.appendChild(li);
   });
 }
+function showProviderFields(){
+  document.querySelectorAll('[data-for]').forEach(el => { el.style.display = el.dataset.for === settings.provider ? '' : 'none'; });
+}
 function openSettings(){
+  $('provider').value = settings.provider; $('geminiKey').value = settings.geminiKey; showProviderFields();
   $('apiKey').value = settings.apiKey; $('userName').value = settings.userName; $('depth').value = settings.depth;
   $('webSearch').checked = settings.webSearch; $('rate').value = settings.rate;
   renderMemory(); loadVoices();
@@ -924,6 +1069,8 @@ function openSettings(){
 }
 function closeSettings(){ $('sheet').classList.remove('open'); $('sheetBg').classList.remove('open'); }
 $('settingsBtn').onclick = openSettings; $('closeSettings').onclick = closeSettings; $('sheetBg').onclick = closeSettings;
+$('provider').addEventListener('change', e => { settings.provider = e.target.value; saveSettings(); showProviderFields(); updateStatus(); addMsg('sys', `Brain switched to ${brainName()}.`); });
+$('geminiKey').addEventListener('change', e => { settings.geminiKey = e.target.value.trim(); geminiModel = null; store.set('geminiModel', null); saveSettings(); updateStatus(); });
 $('apiKey').addEventListener('change', e => { settings.apiKey = e.target.value.trim(); saveSettings(); updateStatus(); });
 $('userName').addEventListener('change', e => { settings.userName = e.target.value.trim(); saveSettings(); });
 $('depth').addEventListener('change', e => { settings.depth = e.target.value; saveSettings(); });
@@ -931,7 +1078,7 @@ $('webSearch').addEventListener('change', e => { settings.webSearch = e.target.c
 $('voice').addEventListener('change', e => { settings.voice = e.target.value; saveSettings(); });
 $('rate').addEventListener('input', e => { settings.rate = parseFloat(e.target.value); saveSettings(); });
 $('testVoice').onclick = () => { const was = settings.muted; settings.muted = false; stopSpeaking(); speak(`Good ${new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 18 ? 'afternoon' : 'evening'}${settings.userName ? ', ' + settings.userName : ''}. All systems are online.`); settings.muted = was; };
-$('clearChat').onclick = () => { if (!confirm('Clear the conversation?')) return; history = []; store.set('chat', []); logEl.innerHTML = ''; greet(); };
+$('clearChat').onclick = () => { if (!confirm('Clear the conversation?')) return; transcript = []; hist.claude = hist.gemini = null; store.set('chat', []); logEl.innerHTML = ''; greet(); };
 $('clearMemory').onclick = () => { if (!confirm('Forget all saved memories?')) return; memory = []; saveMemory(); renderMemory(); };
 
 /* ================= install + updates ================= */
@@ -958,13 +1105,13 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:'){
 function greet(){
   const h = new Date().getHours();
   const part = h < 5 ? 'evening' : h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening';
-  addMsg('sys', `Good ${part}${settings.userName ? ', ' + settings.userName : ''}. ` + (settings.apiKey
+  addMsg('sys', `Good ${part}${settings.userName ? ', ' + settings.userName : ''}. ` + (hasKey()
     ? (recogSupported ? 'Tap the core (or press Space) and speak.' : 'Type below — voice input isn’t available in this browser.')
-    : 'Open Settings ⚙ and add your Anthropic API key to bring me online.'));
+    : `Open Settings ⚙ and add your ${brainName()} API key to bring me online.`));
 }
 refreshMute(); refreshWakeBtn(); setState('idle');
-if (!savedChat.length) greet();
-if (!settings.apiKey) setTimeout(openSettings, 400);
+if (!transcript.length) greet();
+if (!hasKey()) setTimeout(openSettings, 400);
 else if (settings.wake) startWake();
 })();
 </script>
