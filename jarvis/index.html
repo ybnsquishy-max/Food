@@ -13,6 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://generativelanguage.googleapis.com" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -122,6 +123,7 @@
   .msg pre{background:rgba(0,0,0,0.4);padding:10px;border-radius:8px;overflow-x:auto;font-size:13px;}
   .msg pre code{background:none;padding:0;}
   .msg a{color:var(--cyan);}
+  .timing{font-family:'IBM Plex Mono',monospace;font-size:10.5px;color:var(--muted);margin-top:6px;opacity:0.85;letter-spacing:0.02em;}
   .tool-chip{display:inline-flex;gap:6px;align-items:center;font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--muted);border:1px dashed var(--line);border-radius:999px;padding:2px 10px;margin:2px 0 6px;}
   .link-card{display:inline-block;margin-top:6px;padding:8px 14px;border-radius:10px;background:var(--cyan);color:#04202B !important;font-weight:600;text-decoration:none;}
   .typing::after{content:'▍';color:var(--cyan);animation:pulse 0.9s infinite;margin-left:2px;}
@@ -260,6 +262,11 @@
   </div>
 
   <div class="field toggle">
+    <div><label style="margin:0">Show response times</label><small style="margin-top:2px">A small line under each reply showing where the time went.</small></div>
+    <input type="checkbox" id="showTimes">
+  </div>
+
+  <div class="field toggle">
     <div><label style="margin:0">Web search</label><small style="margin-top:2px">Let Jarvis look things up (news, weather, scores).</small></div>
     <input type="checkbox" id="webSearch">
   </div>
@@ -299,7 +306,7 @@ const store = {
   set(k, v){ try{ localStorage.setItem(LS+k, JSON.stringify(v)); }catch(e){} }
 };
 const settings = Object.assign({
-  provider:'gemini', geminiKey:'', geminiSpeed:'fast', apiKey:'', userName:'', depth:'low', webSearch:true, voice:'', rate:1.0, muted:false, wake:false
+  provider:'gemini', geminiKey:'', geminiSpeed:'fast', apiKey:'', userName:'', depth:'low', webSearch:true, showTimes:true, voice:'', rate:1.0, muted:false, wake:false
 }, store.get('settings', {}));
 const saveSettings = () => store.set('settings', settings);
 let memory = store.get('memory', []);           // [{text, at}]
@@ -410,6 +417,7 @@ function pumpSpeech(){
   const v = voices.find(v => v.name === settings.voice); if (v){ u.voice = v; u.lang = v.lang; }
   u.rate = settings.rate; u.pitch = 0.95;
   const next = () => { speaking = false; if (speechQ.length) pumpSpeech(); else onSpeechIdle(); };
+  u.onstart = () => { if (turnT && !turnT.voice) turnT.voice = performance.now(); };
   u.onend = next; u.onerror = next;
   if (state !== 'thinking') setState('speaking');
   synth.speak(u);
@@ -429,7 +437,9 @@ const Recog = window.SpeechRecognition || window.webkitSpeechRecognition;
 const recogSupported = !!Recog;
 let recog = null, wakeActive = false, followUp = false;
 
+let lastHeardAt = 0, micLag = null;
 function startListening(){
+  lastHeardAt = 0;
   if (!recogSupported){ addMsg('sys', 'Voice input isn’t supported in this browser — try Chrome, Edge or Safari. You can still type.'); input.focus(); return; }
   if (!hasKey()){ openSettings(); return; }
   stopRecog(); stopSpeaking();
@@ -444,6 +454,7 @@ function startListening(){
       if (res.isFinal) finalText += res[0].transcript; else interim += res[0].transcript;
     }
     heard = (finalText + ' ' + interim).trim();
+    lastHeardAt = performance.now();
     interimEl.textContent = heard;
     // stop as soon as you pause, instead of waiting for the browser's own (slow) silence timeout
     clearTimeout(silenceT);
@@ -459,6 +470,7 @@ function startListening(){
     clearTimeout(silenceT);
     recog = null; interimEl.textContent = '';
     const text = finalText.trim() || heard;
+    micLag = lastHeardAt ? performance.now() - lastHeardAt : null;
     if (text) handleUserText(text);
     else { setState('idle'); if (settings.wake) startWake(); }
   };
@@ -809,7 +821,9 @@ async function geminiPost(path, body, signal){
         if (attempt === 0){ hint.textContent = 'Connection hiccup — retrying…'; await wait(800, signal); continue; }
         break;
       }
+      if (turnT){ turnT.calls++; }
       if (res.ok){
+        if (turnT) turnT.model = model;
         for (const k of ['flash', 'lite']){
           const l = geminiModels[k];
           if (l.includes(model) && l[0] !== model){ geminiModels[k] = [model, ...l.filter(m => m !== model)]; saveGeminiModels(); }
@@ -1018,6 +1032,25 @@ function friendlyError(e){
   return 'Something went wrong: ' + e.message;
 }
 
+let turnT = null;
+function showTiming(bubble, T){
+  const sec = ms => (ms / 1000).toFixed(1) + 's';
+  const el = document.createElement('div'); el.className = 'timing';
+  if (!settings.showTimes) el.style.display = 'none';
+  const render = () => {
+    const bits = [];
+    if (T.voiceIn && T.mic != null) bits.push('mic ' + sec(T.mic));
+    if (T.first) bits.push('first word ' + sec(T.first - T.start));
+    bits.push('done ' + sec(T.end - T.start));
+    if (T.voice) bits.push('voice ' + sec(T.voice - T.start));
+    if (T.calls > 1) bits.push(T.calls + ' requests');
+    if (T.model) bits.push(T.model.replace(/^gemini-/, ''));
+    el.textContent = '⏱ ' + bits.join(' · ');
+  };
+  render(); bubble.appendChild(el); scrollLog();
+  if (!T.voice && !settings.muted){ const iv = setInterval(() => { if (T.voice){ render(); clearInterval(iv); } }, 300); setTimeout(() => clearInterval(iv), 15000); }
+}
+
 async function handleUserText(text){
   text = text.trim(); if (!text) return;
   if (!hasKey()){ addMsg('user', text); addMsg('sys', `Add your ${brainName()} API key in Settings so I can think.`); openSettings(); return; }
@@ -1033,6 +1066,9 @@ async function handleUserText(text){
   abortCtl = new AbortController();
   const bubble = addMsg('bot', ''); const bodyEl = bubble.querySelector('.body');
   bodyEl.classList.add('typing');
+  turnT = { start: performance.now(), first:null, voice:null, calls:0, model:null, mic: micLag, voiceIn: lastInputWasVoice };
+  micLag = null;
+  const myT = turnT;
   let shown = '', sentenceBuf = '';
   const flushSpeech = (force) => {
     // speak complete sentences as they arrive
@@ -1044,6 +1080,7 @@ async function handleUserText(text){
     if (force && sentenceBuf.trim()){ speak(sentenceBuf); sentenceBuf = ''; }
   };
   const onText = (t) => {
+    if (!myT.first && t.trim()) myT.first = performance.now();
     shown += t; sentenceBuf += t;
     bodyEl.innerHTML = md(shown); scrollLog();
     if (/\n\n/.test(sentenceBuf)) { const parts = sentenceBuf.split(/\n\n/); sentenceBuf = parts.pop(); parts.forEach(p => speak(p)); }
@@ -1055,6 +1092,8 @@ async function handleUserText(text){
     await (provider === 'claude' ? claudeTurn : geminiTurn)(h, text, onText, bubble, abortCtl.signal, said);
     flushSpeech(true);
     if (!shown.trim()) bodyEl.innerHTML = md('Done.');
+    myT.end = performance.now();
+    showTiming(bubble, myT);
     transcript.push({ role:'user', text }, { role:'assistant', text: shown.trim() || 'Done.' });
     saveTranscript();
     hist[provider === 'claude' ? 'gemini' : 'claude'] = null;   // the other brain re-reads the transcript if you switch
@@ -1136,7 +1175,7 @@ function showProviderFields(){
 function openSettings(){
   $('provider').value = settings.provider; $('geminiSpeed').value = settings.geminiSpeed; $('geminiKey').value = settings.geminiKey; showProviderFields();
   $('apiKey').value = settings.apiKey; $('userName').value = settings.userName; $('depth').value = settings.depth;
-  $('webSearch').checked = settings.webSearch; $('rate').value = settings.rate;
+  $('webSearch').checked = settings.webSearch; $('showTimes').checked = settings.showTimes; $('rate').value = settings.rate;
   renderMemory(); loadVoices();
   $('sheet').classList.add('open'); $('sheetBg').classList.add('open');
 }
@@ -1149,6 +1188,7 @@ $('userName').addEventListener('change', e => { settings.userName = e.target.val
 $('geminiSpeed').addEventListener('change', e => { settings.geminiSpeed = e.target.value; saveSettings(); });
 $('depth').addEventListener('change', e => { settings.depth = e.target.value; saveSettings(); });
 $('webSearch').addEventListener('change', e => { settings.webSearch = e.target.checked; saveSettings(); });
+$('showTimes').addEventListener('change', e => { settings.showTimes = e.target.checked; saveSettings(); document.querySelectorAll('.timing').forEach(el => el.style.display = settings.showTimes ? '' : 'none'); });
 $('voice').addEventListener('change', e => { settings.voice = e.target.value; saveSettings(); });
 $('rate').addEventListener('input', e => { settings.rate = parseFloat(e.target.value); saveSettings(); });
 $('testVoice').onclick = () => { const was = settings.muted; settings.muted = false; stopSpeaking(); speak(`Good ${new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 18 ? 'afternoon' : 'evening'}${settings.userName ? ', ' + settings.userName : ''}. All systems are online.`); settings.muted = was; };
@@ -1187,6 +1227,7 @@ refreshMute(); refreshWakeBtn(); setState('idle');
 if (!transcript.length) greet();
 if (!hasKey()) setTimeout(openSettings, 400);
 else if (settings.wake) startWake();
+if (settings.provider === 'gemini' && settings.geminiKey) pickGeminiModels().catch(() => {});
 })();
 </script>
 </body>
