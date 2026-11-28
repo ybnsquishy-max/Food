@@ -1550,13 +1550,14 @@ const live = { active:false, ws:null, ctx:null, stream:null, node:null, src:null
   userEl:null, botEl:null, userText:'', botText:'', idleTimer:null, turnCalls:0 };
 
 function liveSystemPrompt(){
-  let s = systemPrompt() + `\n\nThis is a live spoken conversation. Speak with a calm, refined British accent at a measured, unhurried pace, like a composed butler. Keep replies brief and natural. If you hear background noise or half a sentence, wait rather than guess.`;
+  let s = systemPrompt() + `\n\nThis is a live spoken conversation. Speak with a calm, refined British accent at a measured, unhurried pace, like a composed butler. Keep replies brief and natural. The user speaks English. Only respond when the user clearly speaks to you in English: ignore background noise, music, TV or radio, other people's conversations, coughs, "mm"/"uh" sounds and anything in another language — stay silent rather than replying to them. If you only catch half a sentence, wait.`;
   const recent = transcript.slice(-8);
   if (recent.length) s += '\n\nRecent conversation, for context:\n' + recent.map(m => (m.role === 'user' ? 'User: ' : 'You: ') + m.text.slice(0, 300)).join('\n');
   return s;
 }
 const liveFunctions = () => geminiFunctions().filter(f => f.name !== 'web_search');
 
+let SILENT_FRAME = '';
 function abToB64(buf){ const b = new Uint8Array(buf); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); }
 function b64ToBytes(b64){ const s = atob(b64); const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; }
 function liveSend(obj){ if (live.ws && live.ws.readyState === 1) live.ws.send(JSON.stringify(obj)); }
@@ -1566,19 +1567,22 @@ async function connectLive(){
   const models = await pickLiveModels();
   let lastReason = '';
   for (const model of models){
-    for (const withSearch of (settings.webSearch ? [true, false] : [false])){
-      const r = await openLiveSocket(model, withSearch);
+    // try the fullest setup first, then drop optional extras one at a time if this model rejects them
+    const variants = [{ search:true, tuned:true }, { search:false, tuned:true }, { search:true, tuned:false }, { search:false, tuned:false }]
+      .filter(v => settings.webSearch || !v.search);
+    for (const v of variants){
+      const r = await openLiveSocket(model, v.search, v.tuned);
       if (r.ok){ live.model = model; return; }
       lastReason = r.reason || 'connection closed';
       if (/api key|API_KEY|permission/i.test(lastReason)) throw Object.assign(new Error('Google rejected the Gemini key for live voice.'), { liveUnavailable:true });
       if (/quota|exhausted|rate|429/i.test(lastReason)) throw Object.assign(new Error('You’ve used up the free live-voice allowance for now.'), { liveUnavailable:true });
-      if (!/search|tool/i.test(lastReason)) break;            // not a search problem: try the next model
+      if (/not found|not supported|unsupported model|does not exist/i.test(lastReason)) break;   // wrong model: try the next one
     }
   }
   liveModels = null; store.set('liveModels', null);
   throw Object.assign(new Error('Live voice couldn’t start (' + lastReason.slice(0, 120) + ').'), { liveUnavailable:true });
 }
-function openLiveSocket(model, withSearch){
+function openLiveSocket(model, withSearch, tuned){
   return new Promise((resolve) => {
     let settled = false;
     const done = (r) => { if (!settled){ settled = true; clearTimeout(t); resolve(r); } };
@@ -1589,6 +1593,8 @@ function openLiveSocket(model, withSearch){
       generationConfig: { responseModalities:['AUDIO'], speechConfig:{ voiceConfig:{ prebuiltVoiceConfig:{ voiceName: settings.liveVoice || 'Charon' } } } },
       systemInstruction: { parts:[{ text: liveSystemPrompt() }] },
       tools: [{ functionDeclarations: liveFunctions() }, ...(withSearch ? [{ googleSearch:{} }] : [])],
+      // less jumpy: a stray sound is less likely to count as you starting to speak
+      ...(tuned ? { realtimeInputConfig:{ automaticActivityDetection:{ startOfSpeechSensitivity:'START_SENSITIVITY_LOW', prefixPaddingMs:300 } } } : {}),
       inputAudioTranscription: {}, outputAudioTranscription: {}
     } }));
     ws.onmessage = async (ev) => {
@@ -1606,6 +1612,7 @@ function openLiveSocket(model, withSearch){
 
 async function startCapture(){
   const ctx = live.ctx;
+  if (!SILENT_FRAME) SILENT_FRAME = abToB64(new Int16Array(1600).buffer);
   const worklet = `class Cap extends AudioWorkletProcessor{
     constructor(){ super(); this.ratio = sampleRate / 16000; this.acc = 0; this.cnt = 0; this.pos = 0; this.out = new Int16Array(1600); this.n = 0; this.peak = 0; }
     process(inputs){
@@ -1635,7 +1642,8 @@ async function startCapture(){
     const jarvisTalking = live.playing.size > 0 || now < live.speakingUntil;
     if (e.data.peak > 0.06 && !jarvisTalking) live.lastLoud = now;   // for the reply timer only; background noise mustn't keep a call open
     if (jarvisTalking && !settings.liveBargeIn) return;           // don't let Jarvis hear itself through the speaker
-    liveSend({ realtimeInput:{ audio:{ data: abToB64(e.data.pcm), mimeType:'audio/pcm;rate=16000' } } });
+    const quiet = e.data.peak < 0.015;                             // faint background hiss: send real silence instead
+    liveSend({ realtimeInput:{ audio:{ data: quiet ? SILENT_FRAME : abToB64(e.data.pcm), mimeType:'audio/pcm;rate=16000' } } });
   };
 }
 
@@ -1659,6 +1667,13 @@ function stopLiveAudio(){ for (const s of live.playing){ try { s.stop(); } catch
 function liveUserBubble(){ if (!live.userEl){ live.userEl = addMsg('user', ''); } return live.userEl; }
 function liveBotBubble(){ if (!live.botEl){ live.botEl = addMsg('bot', ''); live.botEl.querySelector('.body').classList.add('typing'); } return live.botEl; }
 
+function dropNoiseTurn(){
+  stopLiveAudio();
+  if (live.userEl) live.userEl.remove(); if (live.botEl) live.botEl.remove();
+  live.userEl = live.botEl = null; live.userText = live.botText = ''; live.firstAudio = 0; live.sentAt = 0;
+  live.noiseTurn = false; live.ignoreAudio = false;
+  if (live.active) setState('listening', 'Live — just talk');
+}
 function finishLiveTurn(){
   const u = live.userText.trim(), b = live.botText.trim();
   if (live.botEl){
@@ -1681,22 +1696,32 @@ async function onLiveMessage(ev){
   if (sc){
     if (sc.inputTranscription && sc.inputTranscription.text){
       live.userText += sc.inputTranscription.text;
-      liveUserBubble().textContent = live.userText.trim(); scrollLog();
+      const heardWords = /[A-Za-z]{2,}/.test(live.userText);
+      if (!heardWords && live.userText.trim()){
+        live.noiseTurn = true; live.ignoreAudio = true; stopLiveAudio();
+        if (live.userEl){ live.userEl.remove(); live.userEl = null; }
+        if (live.botEl){ live.botEl.remove(); live.botEl = null; }
+      } else if (heardWords){
+        if (live.noiseTurn){ live.noiseTurn = false; live.ignoreAudio = false; }
+        liveUserBubble().textContent = live.userText.trim(); scrollLog();
+      }
     }
     if (sc.modelTurn && sc.modelTurn.parts){
       for (const p of sc.modelTurn.parts){
-        if (p.inlineData && /audio/.test(p.inlineData.mimeType || '') && p.inlineData.data){
+        if (p.inlineData && /audio/.test(p.inlineData.mimeType || '') && p.inlineData.data && !live.noiseTurn){
           if (!live.firstAudio) live.firstAudio = performance.now();
           playLiveAudio(p.inlineData.data, p.inlineData.mimeType);
         }
       }
     }
-    if (sc.outputTranscription && sc.outputTranscription.text){
+    if (sc.outputTranscription && sc.outputTranscription.text && !live.noiseTurn){
       live.botText += sc.outputTranscription.text;
       liveBotBubble().querySelector('.body').innerHTML = md(live.botText.trim()); scrollLog();
     }
     if (sc.interrupted){ stopLiveAudio(); setState('listening', 'Live — just talk'); }
-    if (sc.turnComplete){ finishLiveTurn(); if (live.endForMusic){ live.endForMusic = false; const endWhenQuiet = () => live.playing.size ? setTimeout(endWhenQuiet, 200) : stopLive(); setTimeout(endWhenQuiet, 300); } }
+    const noisy = live.noiseTurn;
+    if (sc.turnComplete){ if (live.noiseTurn){ dropNoiseTurn(); } else finishLiveTurn(); if (live.endForMusic){ live.endForMusic = false; const endWhenQuiet = () => live.playing.size ? setTimeout(endWhenQuiet, 200) : stopLive(); setTimeout(endWhenQuiet, 300); } }
+    if (noisy || live.noiseTurn){ if (live.active && state !== 'listening') setState('listening', 'Live — just talk'); return; }   // noise doesn't keep the call open
     armLiveIdle();
   }
   if (msg.toolCall && msg.toolCall.functionCalls){
