@@ -105,6 +105,7 @@
   .timer{font-family:'IBM Plex Mono',monospace;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:5px 6px 5px 12px;display:flex;gap:8px;align-items:center;background:var(--panel);}
   .timer b{color:var(--cyan);font-weight:500;}
   .timer.done{border-color:var(--amber);color:var(--amber);animation:pulse 1s ease-in-out infinite;}
+  .timer.music b{max-width:52vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;vertical-align:bottom;}
   .timer button{background:none;border:0;color:var(--muted);cursor:pointer;font-size:14px;padding:0 4px;}
   @keyframes pulse{50%{opacity:0.45;}}
 
@@ -211,6 +212,7 @@
     <div class="hint" id="hint">Tap the core to talk</div>
     <div class="interim" id="interim"></div>
     <div class="timers" id="timers"></div>
+    <div class="timers" id="nowPlaying"></div>
   </div>
 
   <div class="log" id="log" aria-live="polite"></div>
@@ -371,6 +373,7 @@ function setState(s, text){
   };
   hint.textContent = text || hints[s];
   updateStatus();
+  if (s === 'idle' && music.held && typeof live !== 'undefined' && !live.active) setTimeout(releaseMusic, 150);
 }
 function updateStatus(){
   const dot = $('statusDot'), t = $('statusText');
@@ -492,6 +495,7 @@ let recog = null, wakeActive = false, followUp = false;
 let lastHeardAt = 0, micLag = null;
 function startListening(){
   lastHeardAt = 0;
+  holdMusic();
   if (!recogSupported){ addMsg('sys', 'Voice input isn’t supported in this browser — try Chrome, Edge or Safari. You can still type.'); input.focus(); return; }
   if (!hasKey()){ openSettings(); return; }
   stopRecog(); stopSpeaking();
@@ -657,6 +661,24 @@ const MAC_TOOL = {
 const activeTools = () => settings.macPair ? [...TOOLS, MAC_TOOL] : TOOLS;
 const TOOLS = [
   {
+    name:'play_radio',
+    description:'Play music on the user\'s phone right now, hands-free, by streaming a free internet radio station inside Jarvis. Use for genres, moods, eras, decades or station names: "jazz", "chill", "80s", "classical", "BBC Radio 2", "country". For "play some music" with no detail, pick something that suits the user or the time of day.',
+    input_schema:{ type:'object', additionalProperties:false, required:['query'], properties:{ query:{ type:'string', description:'A genre, mood, decade or station name, in one to three words.' } } },
+    eager_input_streaming:true
+  },
+  {
+    name:'radio_control',
+    description:'Control the radio playing inside Jarvis: stop, pause, resume, or switch to another station of the same kind. (Volume is set with the phone\'s own buttons.)',
+    input_schema:{ type:'object', additionalProperties:false, required:['action'], properties:{ action:{ type:'string', enum:['stop','pause','resume','another'] } } },
+    eager_input_streaming:true
+  },
+  {
+    name:'open_spotify',
+    description:'For a specific song, artist, album, playlist or podcast: show a button that opens it in the Spotify app on the phone. The user taps it once to start playing (phones don\'t let Jarvis press play inside Spotify itself).',
+    input_schema:{ type:'object', additionalProperties:false, required:['query'], properties:{ query:{ type:'string', description:'What to play, e.g. "Bohemian Rhapsody Queen" or "Taylor Swift" or "lofi beats playlist".' } } },
+    eager_input_streaming:true
+  },
+  {
     name:'get_weather',
     description:'Get the current weather and the daily forecast (up to 7 days) from a live weather service. Use this for ANY weather question: today, tomorrow, this weekend, rain, temperature, wind. Leave place empty for where the user is right now.',
     input_schema:{ type:'object', additionalProperties:false, required:[],
@@ -806,6 +828,120 @@ async function getWeather(inp){
   return lines.join('\n');
 }
 
+/* ================= Music: radio inside Jarvis + Spotify links ================= */
+// Radio Browser is a free, open directory of internet radio stations (no key needed).
+const RADIO_HOSTS = ['https://de1.api.radio-browser.info', 'https://nl1.api.radio-browser.info', 'https://at1.api.radio-browser.info'];
+const radio = new Audio(); radio.preload = 'none'; radio.setAttribute('playsinline', '');
+window.jarvisRadio = radio;   // handy for debugging from the browser console
+const music = { stations:[], idx:0, query:'', wanted:false, held:false, station:null, fails:0 };
+let audioUnlocked = false;
+function silentWavUrl(){
+  const n = 800, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true); v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([buf], { type:'audio/wav' }));
+}
+function unlockAudio(){
+  // iPhone only lets a page start audio from a tap; playing a moment of silence during a tap unlocks this player for later
+  if (audioUnlocked || music.wanted) return;
+  audioUnlocked = true;
+  try { radio.src = silentWavUrl(); const pr = radio.play(); if (pr) pr.then(() => radio.pause()).catch(() => { audioUnlocked = false; }); } catch(e){ audioUnlocked = false; }
+}
+async function radioDir(path){
+  for (const h of RADIO_HOSTS){
+    try { const r = await fetch(h + path); if (r.ok) return await r.json(); } catch(e){}
+  }
+  throw new Error('The radio directory isn’t reachable right now. Try again in a minute.');
+}
+const playable = (list) => (list || []).filter(st => {
+  const url = st.url_resolved || st.url || '';
+  return /^https:/i.test(url) && st.lastcheckok !== 0 && (/mp3|aac|hls/i.test(st.codec || '') || /\.m3u8|\.mp3|\.aac/i.test(url)) && !/ogg|flac/i.test(st.codec || '');
+});
+async function findStations(q){
+  const enc = encodeURIComponent(q.toLowerCase().trim());
+  const tail = '&hidebroken=true&order=clickcount&reverse=true&limit=60';
+  let list = playable(await radioDir('/json/stations/search?tag=' + enc + tail));
+  if (list.length < 3) list = list.concat(playable(await radioDir('/json/stations/search?name=' + enc + tail)));
+  if (!list.length && q.trim().includes(' ')) list = playable(await radioDir('/json/stations/search?tag=' + encodeURIComponent(q.trim().split(/\s+/)[0].toLowerCase()) + tail));
+  const seen = new Set();
+  return list.filter(st => { const k = (st.name || '').trim().toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 12);
+}
+function stationLabel(st){ return (st.name || 'Radio').trim().replace(/\s+/g, ' ').slice(0, 60); }
+function startStation(){
+  const st = music.stations[music.idx]; if (!st) return;
+  music.station = st;
+  radio.src = st.url_resolved || st.url;
+  music.wanted = true;
+  if ('mediaSession' in navigator){
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: stationLabel(st), artist:'Jarvis radio', album: (st.tags || '').split(',').slice(0, 3).join(', '), artwork:[{ src:'icons/icon-512.png', sizes:'512x512', type:'image/png' }] });
+      navigator.mediaSession.setActionHandler('play', () => radioControl('resume'));
+      navigator.mediaSession.setActionHandler('pause', () => radioControl('pause'));
+      navigator.mediaSession.setActionHandler('nexttrack', () => radioControl('another'));
+    } catch(e){}
+  }
+  renderNowPlaying();
+  releaseMusic();
+}
+radio.addEventListener('error', () => {
+  if (!music.wanted || !music.stations.length || /^blob:/.test(radio.src)) return;
+  if (++music.fails > 3){ music.wanted = false; addMsg('sys', 'Couldn’t get that radio station to play. Ask for something else.'); renderNowPlaying(); return; }
+  music.idx = (music.idx + 1) % music.stations.length; startStation();
+});
+radio.addEventListener('playing', () => { music.fails = 0; renderNowPlaying(); });
+radio.addEventListener('pause', renderNowPlaying);
+
+// Music pauses while you talk to Jarvis, and carries on afterwards.
+function holdMusic(){ if (music.wanted && !radio.paused){ radio.pause(); music.held = true; } }
+function releaseMusic(){
+  if (!music.wanted) return;
+  const talking = live.active || busy || speaking || speechQ.length || state === 'listening' || state === 'thinking';
+  if (talking){ music.held = true; return; }
+  music.held = false;
+  const pr = radio.play(); if (pr) pr.catch(() => { addMsg('sys', 'Tap the ♪ play button to start the music (your phone blocked it from starting by itself).'); renderNowPlaying(); });
+}
+
+async function playRadio(q){
+  const list = await findStations(q);
+  if (!list.length) throw new Error('No playable station found for "' + q + '". Suggest a different genre or station name.');
+  music.stations = list; music.query = q; music.fails = 0;
+  music.idx = Math.floor(Math.random() * Math.min(4, list.length));   // a little variety among the most popular
+  const st = list[music.idx];
+  music.held = true;          // start once Jarvis has finished talking
+  startStation();
+  if (live.active) live.endForMusic = true;
+  return `Playing "${stationLabel(st)}"${st.country ? ' from ' + st.country : ''}${st.tags ? ' (' + st.tags.split(',').slice(0, 3).join(', ') + ')' : ''}. It starts as soon as you finish speaking, so keep your reply to a few words.` + (live.active ? ' The live call will end so the music can play.' : '');
+}
+function radioControl(action){
+  switch (action){
+    case 'stop': music.wanted = false; music.held = false; radio.pause(); radio.removeAttribute('src'); radio.load(); music.station = null; renderNowPlaying(); return 'Music stopped.';
+    case 'pause': music.wanted = false; music.held = false; radio.pause(); renderNowPlaying(); return 'Paused.';
+    case 'resume': if (!music.station) return 'Nothing to resume — ask for something to play.'; music.wanted = true; releaseMusic(); renderNowPlaying(); return 'Resuming.';
+    case 'another':
+      if (music.stations.length < 2) return 'There isn’t another station for that — ask for a different genre.';
+      music.idx = (music.idx + 1) % music.stations.length; music.held = true; startStation(); return 'Switched to "' + stationLabel(music.stations[music.idx]) + '".';
+  }
+  return 'Unknown action.';
+}
+function renderNowPlaying(){
+  const el = $('nowPlaying'); if (!el) return;
+  if (!music.station){ el.innerHTML = ''; return; }
+  const on = music.wanted;
+  el.innerHTML = `<div class="timer music"><span>♪</span><b>${esc(stationLabel(music.station))}</b><button aria-label="${on ? 'Pause' : 'Play'}" id="npToggle">${on ? '❚❚' : '▶'}</button><button aria-label="Next station" id="npNext">⏭</button><button aria-label="Stop" id="npStop">×</button></div>`;
+  $('npToggle').onclick = () => radioControl(on ? 'pause' : 'resume');
+  $('npNext').onclick = () => radioControl('another');
+  $('npStop').onclick = () => radioControl('stop');
+}
+function openSpotify(q, bubble){
+  const a = document.createElement('a'); a.className = 'link-card';
+  a.href = 'https://open.spotify.com/search/' + encodeURIComponent(q.trim());
+  a.target = '_blank'; a.rel = 'noopener';
+  a.textContent = '▶ Play “' + q.trim().slice(0, 40) + '” on Spotify';
+  bubble.appendChild(a); scrollLog();
+  return 'A "Play on Spotify" button is now on screen; the user taps it to open Spotify and play. Tell them to tap it.';
+}
+
 /* ================= Mac link ================= */
 // Phone and Mac never connect directly: they swap short signed messages through a relay (ntfy.sh).
 // Each command carries a timestamp, a one-time nonce and an HMAC made with the pairing secret,
@@ -930,7 +1066,7 @@ Your replies are usually spoken aloud by text-to-speech, so:
 - Avoid tables and heavy formatting. Short bullet lists are fine when they genuinely help. Never read out URLs; use show_link for links.
 - Say numbers, times and units the way a person would say them.
 
-You can set timers, check the weather (always use get_weather for weather questions, never a web search or a link), remember things about the user, and show links using your tools${settings.webSearch ? ', and search the web for anything current (news, sports, prices, opening hours)' : ''}. When a request needs a tool, call it, then confirm in a few words. If you can't do something on the device (send texts, make calls, control smart-home devices), say so briefly and offer the closest thing you can do, such as a link.`;
+You can set timers, check the weather (always use get_weather for weather questions, never a web search or a link), play music on the phone (play_radio starts a radio station right away; for a specific song, artist, album or playlist use open_spotify, which gives the user a button to tap; "on my Mac" means mac_control instead), remember things about the user, and show links using your tools${settings.webSearch ? ', and search the web for anything current (news, sports, prices, opening hours)' : ''}. When a request needs a tool, call it, then confirm in a few words. If you can't do something on the device (send texts, make calls, control smart-home devices), say so briefly and offer the closest thing you can do, such as a link.`;
   if (name) s += `\n\nAddress the user as "${name}" occasionally, not in every reply.`;
   if (settings.macPair) s += `\n\nThe user's Mac is connected: use mac_control to do things on it. Before restart or shutdown, ask the user to confirm unless they clearly just asked for exactly that. If the Mac doesn't answer, tell them it's probably asleep or switched off.`;
   if (memory.length) s += `\n\nThings you know about the user (saved memories):\n` + memory.map(m => '- ' + m.text).join('\n');
@@ -974,6 +1110,9 @@ async function execTool(name, inp, bubble){
     const out = name === 'web_search' ? await webSearch(inp.query)
       : name === 'mac_control' ? await macCommand(inp.action, inp.value || '')
       : name === 'get_weather' ? await getWeather(inp)
+      : name === 'play_radio' ? await playRadio(inp.query)
+      : name === 'radio_control' ? radioControl(inp.action)
+      : name === 'open_spotify' ? openSpotify(inp.query, bubble)
       : runTool(name, inp, bubble);
     chip(bubble, name, inp);
     return { out, isErr: false };
@@ -1359,7 +1498,7 @@ async function handleUserText(text){
   }
 }
 function chip(bubble, name, inp){
-  const labels = { set_timer: `⏱ timer · ${inp.label}`, cancel_timer:'⏱ timer cancelled', remember:'◆ remembered', forget:'◇ forgotten', show_link:'↗ link', web_search:'⌕ searched the web', get_weather:`☁ weather${inp.place ? ' · ' + String(inp.place).slice(0, 30) : ''}`, mac_control:`⌘ Mac · ${(inp.action || '').replace(/_/g, ' ')}${inp.value ? ' · ' + String(inp.value).slice(0, 30) : ''}` };
+  const labels = { set_timer: `⏱ timer · ${inp.label}`, cancel_timer:'⏱ timer cancelled', remember:'◆ remembered', forget:'◇ forgotten', show_link:'↗ link', web_search:'⌕ searched the web', play_radio:`♪ radio · ${String(inp.query || '').slice(0, 30)}`, radio_control:`♪ ${inp.action || ''}`, get_weather:`☁ weather${inp.place ? ' · ' + String(inp.place).slice(0, 30) : ''}`, mac_control:`⌘ Mac · ${(inp.action || '').replace(/_/g, ' ')}${inp.value ? ' · ' + String(inp.value).slice(0, 30) : ''}` };
   if (!labels[name] || name === 'show_link') return;
   const c = document.createElement('div'); c.className = 'tool-chip'; c.textContent = labels[name];
   bubble.insertBefore(c, bubble.querySelector('.body'));
@@ -1538,7 +1677,7 @@ async function onLiveMessage(ev){
       liveBotBubble().querySelector('.body').innerHTML = md(live.botText.trim()); scrollLog();
     }
     if (sc.interrupted){ stopLiveAudio(); setState('listening', 'Live — just talk'); }
-    if (sc.turnComplete) finishLiveTurn();
+    if (sc.turnComplete){ finishLiveTurn(); if (live.endForMusic){ live.endForMusic = false; const endWhenQuiet = () => live.playing.size ? setTimeout(endWhenQuiet, 200) : stopLive(); setTimeout(endWhenQuiet, 300); } }
     armLiveIdle();
   }
   if (msg.toolCall && msg.toolCall.functionCalls){
@@ -1574,6 +1713,7 @@ async function startLive(){
   if (live.active) return;
   if (!settings.geminiKey){ openSettings(); return; }
   live.active = true;
+  holdMusic();
   stopRecog(); stopSpeaking();
   // audio must be created during the tap on iPhone
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -1625,6 +1765,8 @@ function unlockSpeech(){
 }
 document.addEventListener('touchend', unlockSpeech, { passive:true });
 document.addEventListener('click', unlockSpeech);
+document.addEventListener('touchend', unlockAudio, { passive:true });
+document.addEventListener('click', unlockAudio);
 core.addEventListener('click', () => {
   if (actx && actx.state === 'suspended') actx.resume();
   if (live.active){
