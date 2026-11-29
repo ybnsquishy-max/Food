@@ -36,6 +36,10 @@ python main.py
 
 The first time Jarvis listens, macOS asks whether **Terminal** (or iTerm, or VS Code) may use the microphone. Click **Allow**. If you clicked *Don't Allow*, go to **System Settings → Privacy & Security → Microphone** and turn your terminal app on, then restart the terminal.
 
+### Windows: the easy way
+
+Double-click **`Start Jarvis.bat`** in this folder. The first time, it installs Python if needed, sets everything up, and opens Notepad so you can paste your two keys. After that, double-clicking it just starts Jarvis. If Windows shows "Windows protected your PC", click **More info → Run anyway**.
+
 ### Windows (PowerShell)
 
 ```powershell
