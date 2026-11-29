@@ -263,6 +263,9 @@ def _error_from(r: httpx.Response) -> TTSError:
         message = detail.get("message", "") if isinstance(detail, dict) else str(detail or "")
     except Exception:
         status, message = "", r.text[:200]
+    if re.search(r"tier|subscription|upgrade|paid plan", f"{status} {message}", re.I):
+        return TTSError("This voice needs a paid ElevenLabs plan. Pick a free voice (set ELEVENLABS_VOICE_ID in .env) "
+                        f"or upgrade. ElevenLabs said: {message or status}", "plan")
     if r.status_code == 401 and "quota" in status:
         return TTSError("You're out of ElevenLabs characters for this month.", "quota")
     if r.status_code in (401, 403):

@@ -35,6 +35,7 @@ _FRIENDLY = {
     "rate_limit": "I'm being rate limited. Give me a few seconds and try again.",
     "quota": "I've run out of ElevenLabs voice credit for now.",
     "voice": "I can't find my voice on ElevenLabs. Check the voice ID.",
+    "plan": "The voice I'm set to use needs a paid ElevenLabs plan, so I'll use this one for now.",
     "other": "Sorry, something went wrong on my end. Try that again.",
 }
 

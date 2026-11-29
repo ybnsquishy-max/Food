@@ -130,6 +130,9 @@ class FakeServices:
                     if code == 401:
                         return self._json(401, {"detail": {"status": "quota_exceeded" if svc.fail.get("quota") else "invalid_api_key",
                                                            "message": "fake"}})
+                    if code == "tier":
+                        return self._json(400, {"detail": {"status": "voice_requires_upgrade",
+                                                           "message": "You need to be on the creator tier or above to use this voice."}})
                     if code:
                         return self._json(code, {"detail": {"status": "error", "message": "fake failure"}})
                     rate = int(fmt.split("_")[1]) if "_" in fmt else 24000

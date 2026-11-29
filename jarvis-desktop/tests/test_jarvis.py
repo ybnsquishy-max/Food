@@ -171,6 +171,15 @@ def test_out_of_elevenlabs_credit_message(fake, no_system_voice):
     assert "run out of ElevenLabs" in no_system_voice[-1]
 
 
+def test_voice_needing_paid_plan_is_explained(fake, capsys, no_system_voice):
+    j = make_jarvis(fake)
+    fake.fail["tts"] = "tier"
+    j.reply("hello")
+    err = capsys.readouterr().err
+    assert "needs a paid ElevenLabs plan" in err and "ELEVENLABS_VOICE_ID" in err
+    assert "paid ElevenLabs plan" in no_system_voice[-1]
+
+
 def test_bad_groq_key_at_startup_fails_cleanly(fake, no_system_voice, capsys):
     fake.fail["models"] = 401
     s = make_settings(fake)
