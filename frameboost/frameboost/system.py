@@ -177,12 +177,15 @@ class SubprocessRunner:
     def run(self, args: list[str], timeout: float = 60) -> CommandResult:
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
-            p = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                               timeout=timeout, creationflags=flags)
+            # stdin=DEVNULL matters for the windowed .exe, which has no console for child processes to inherit
+            p = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=timeout, creationflags=flags)
         except FileNotFoundError as exc:
             return CommandResult(127, "", f"{args[0]} not found: {exc}")
         except subprocess.TimeoutExpired:
             return CommandResult(124, "", f"{args[0]} timed out after {timeout:.0f}s")
+        except OSError as exc:
+            return CommandResult(1, "", f"{args[0]} couldn't run: {exc}")
         return CommandResult(p.returncode, p.stdout or "", p.stderr or "")
 
 
@@ -204,3 +207,22 @@ def data_dir() -> Path:
         base = Path.home() / ".frameboost"
     base.mkdir(parents=True, exist_ok=True)
     return base
+
+
+def set_mouse_acceleration(threshold1: int, threshold2: int, speed: int) -> bool:
+    """Apply mouse acceleration settings immediately (the registry alone needs a sign-out).
+    Returns False where that isn't possible (not Windows, or no desktop session)."""
+    if not IS_WINDOWS:
+        return False
+    import ctypes
+    params = (ctypes.c_int * 3)(threshold1, threshold2, speed)
+    SPI_SETMOUSE, SPIF_UPDATEINIFILE_SENDCHANGE = 0x0004, 0x0003
+    return bool(ctypes.windll.user32.SystemParametersInfoW(SPI_SETMOUSE, 0, params, SPIF_UPDATEINIFILE_SENDCHANGE))
+
+
+def windows_build(registry: "Registry") -> int | None:
+    v = registry.read("HKLM", r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber")
+    try:
+        return int(v.value) if v else None
+    except (TypeError, ValueError):
+        return None

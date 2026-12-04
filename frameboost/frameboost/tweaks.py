@@ -17,7 +17,10 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Literal
 
 from .backup import BackupStore, RestoreResult, create_restore_point
-from .system import Registry, RegValue, Runner, reg_path
+import os
+from pathlib import Path
+
+from .system import Registry, RegValue, Runner, reg_path, set_mouse_acceleration, windows_build
 
 Risk = Literal["safe", "moderate"]
 
@@ -34,6 +37,9 @@ class TweakContext:
     runner: Runner
     backup: BackupStore
     log: logging.Logger
+    # Which folders "Clean temporary files" may touch. Demo mode and tests pass a sandbox here, so they can
+    # never delete real files. None = the real Windows temp/cache folders (and nothing at all off Windows).
+    clean_targets: "Callable[[bool], list[tuple[str, Path, float]]] | None" = None
 
 
 class Tweak(ABC):
@@ -44,6 +50,14 @@ class Tweak(ABC):
     note: str = ""                                   # e.g. "Takes effect after you sign out"
     options: dict[str, str] = {}                     # value -> label, for tweaks with a choice
     default_option: str | None = None
+    reversible: bool = True                          # False only for deleting temp files
+
+    def available(self, ctx: TweakContext) -> str | None:
+        """None if this tweak can be used on this PC, otherwise the reason it can't."""
+        return None
+
+    def after_undo(self, ctx: TweakContext) -> None:
+        """Called after this tweak's settings were restored (e.g. to apply them live)."""
 
     @abstractmethod
     def status(self, ctx: TweakContext) -> TweakStatus: ...
@@ -219,11 +233,241 @@ class PowerPlanTweak(Tweak):
         backup.register_handler("power_plan", restore)
 
 
+class GameDVRTweak(RegistryTweak):
+    id = "game_dvr"
+    name = "Turn off Game Bar background capture"
+    what_it_does = ("Stops Xbox Game Bar from recording gameplay in the background (Game DVR / \"Record what happened\"). "
+                    "That recording costs GPU and disk time while you play; switching it off can recover a few FPS and "
+                    "reduce stutter, mostly on mid- and low-end PCs. The Game Bar overlay (Win+G) still opens, but its "
+                    "screen recording is off until you undo this.")
+    risk: Risk = "safe"
+    settings = (
+        RegSetting("HKCU", r"System\GameConfigStore", "GameDVR_Enabled", RegValue(0, "REG_DWORD"), windows_default=1),
+        RegSetting("HKCU", r"Software\Microsoft\Windows\CurrentVersion\GameDVR", "AppCaptureEnabled", RegValue(0, "REG_DWORD"), windows_default=1),
+        RegSetting("HKCU", r"Software\Microsoft\Windows\CurrentVersion\GameDVR", "HistoricalCaptureEnabled", RegValue(0, "REG_DWORD"), windows_default=0),
+    )
+
+    def describe_state(self, applied: bool) -> str:
+        return "Background capture off" if applied else "Background capture allowed"
+
+
+class WindowedOptimizationsTweak(Tweak):
+    id = "windowed_opt"
+    name = "Optimizations for windowed games"
+    what_it_does = ("Turns on Windows 11's \"Optimizations for windowed games\", which lets DirectX 10/11 games in borderless or "
+                    "windowed mode use the same fast presentation path as full screen: lower input lag and often smoother frame "
+                    "pacing. Games already in exclusive full screen aren't affected.")
+    risk: Risk = "safe"
+    HIVE, PATH, NAME = "HKCU", r"Software\Microsoft\DirectX\UserGpuPreferences", "DirectXUserGlobalSettings"
+    KEY = "SwapEffectUpgradeEnable"
+
+    @staticmethod
+    def parse(text: str) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for part in (text or "").split(";"):
+            if "=" in part:
+                k, v = part.split("=", 1)
+                out[k.strip()] = v.strip()
+        return out
+
+    def available(self, ctx: TweakContext) -> str | None:
+        build = windows_build(ctx.registry)
+        return None if build is None or build >= 22621 else "needs Windows 11 version 22H2 or newer"
+
+    def status(self, ctx: TweakContext) -> TweakStatus:
+        cur = ctx.registry.read(self.HIVE, self.PATH, self.NAME)
+        on = self.parse(cur.value if cur else "").get(self.KEY) == "1"
+        return TweakStatus(on, "On" if on else "Off")
+
+    def apply(self, ctx: TweakContext, option: str | None = None) -> str:
+        cur = ctx.registry.read(self.HIVE, self.PATH, self.NAME)
+        values = self.parse(cur.value if cur else "")
+        if values.get(self.KEY) == "1":
+            return "Already on, nothing changed."
+        ctx.backup.snapshot_registry(self.id, self.HIVE, self.PATH, self.NAME)
+        values[self.KEY] = "1"                                  # keep any other DirectX settings as they are
+        new = "".join(f"{k}={v};" for k, v in values.items())
+        ctx.registry.write(self.HIVE, self.PATH, self.NAME, RegValue(new, "REG_SZ"))
+        ctx.log.info("APPLY   %s: %s  %r -> %r", self.id, reg_path(self.HIVE, self.PATH, self.NAME), cur.value if cur else None, new)
+        return "Turned on. Restart any game that's already running."
+
+
+class HardwareGPUSchedulingTweak(RegistryTweak):
+    id = "hags"
+    name = "Hardware-accelerated GPU scheduling"
+    what_it_does = ("Lets the graphics card schedule its own work instead of Windows doing it. It can lower latency slightly and "
+                    "is required for NVIDIA DLSS Frame Generation. Results vary by GPU, driver and game (a few see small drops), "
+                    "so compare with the benchmark. Needs an NVIDIA GTX 10-series / AMD RX 5000 / Intel Arc or newer GPU; "
+                    "on older ones Windows ignores it.")
+    risk: Risk = "moderate"
+    note = "Takes effect after a restart"
+    settings = (RegSetting("HKLM", r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode", RegValue(2, "REG_DWORD"),
+                           windows_default=1),)
+
+    def available(self, ctx: TweakContext) -> str | None:
+        build = windows_build(ctx.registry)
+        return None if build is None or build >= 19041 else "needs Windows 10 version 2004 or newer"
+
+    def describe_state(self, applied: bool) -> str:
+        return "On" if applied else "Off"
+
+
+class VisualEffectsTweak(RegistryTweak):
+    id = "visual_effects"
+    name = "Visual effects: best performance"
+    what_it_does = ("Turns off Windows animations, fades, shadows and transparency peeks, the same as \"Adjust for best performance\" "
+                    "in System Properties, but keeps smooth text and picture thumbnails. Windows feels snappier and it frees a little "
+                    "GPU time on older PCs, but don't expect more FPS inside full-screen games.")
+    risk: Risk = "safe"
+    note = "Sign out and back in to see all of it"
+    settings = (
+        RegSetting("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects", "VisualFXSetting", RegValue(3, "REG_DWORD"), windows_default=0),
+        RegSetting("HKCU", r"Control Panel\Desktop", "UserPreferencesMask", RegValue(bytes.fromhex("9012038010000000"), "REG_BINARY")),
+        RegSetting("HKCU", r"Control Panel\Desktop\WindowMetrics", "MinAnimate", RegValue("0", "REG_SZ"), windows_default="1"),
+        RegSetting("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "TaskbarAnimations", RegValue(0, "REG_DWORD"), windows_default=1),
+        RegSetting("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "ListviewAlphaSelect", RegValue(0, "REG_DWORD"), windows_default=1),
+        RegSetting("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "ListviewShadow", RegValue(0, "REG_DWORD"), windows_default=1),
+        RegSetting("HKCU", r"Software\Microsoft\Windows\DWM", "EnableAeroPeek", RegValue(0, "REG_DWORD"), windows_default=1),
+    )
+
+    def describe_state(self, applied: bool) -> str:
+        return "Best performance" if applied else "Windows default effects"
+
+
+class MouseAccelerationTweak(RegistryTweak):
+    id = "mouse_accel"
+    name = "Turn off mouse acceleration"
+    what_it_does = ("Turns off \"Enhance pointer precision\", so the cursor moves the same distance for the same hand movement "
+                    "however fast you move. It doesn't add FPS, but it makes aim consistent. Most shooters use raw input "
+                    "and ignore this anyway; it matters in menus, older games and on the desktop.")
+    risk: Risk = "safe"
+    note = "Takes effect immediately"
+    settings = (
+        RegSetting("HKCU", r"Control Panel\Mouse", "MouseSpeed", RegValue("0", "REG_SZ"), windows_default="1"),
+        RegSetting("HKCU", r"Control Panel\Mouse", "MouseThreshold1", RegValue("0", "REG_SZ"), windows_default="6"),
+        RegSetting("HKCU", r"Control Panel\Mouse", "MouseThreshold2", RegValue("0", "REG_SZ"), windows_default="10"),
+    )
+
+    def describe_state(self, applied: bool) -> str:
+        return "Off (1:1 movement)" if applied else "On (Enhance pointer precision)"
+
+    def _apply_live(self, ctx: TweakContext) -> bool:
+        def num(name: str, default: int) -> int:
+            v = ctx.registry.read("HKCU", r"Control Panel\Mouse", name)
+            try:
+                return int(v.value) if v else default
+            except (TypeError, ValueError):
+                return default
+        return set_mouse_acceleration(num("MouseThreshold1", 6), num("MouseThreshold2", 10), num("MouseSpeed", 1))
+
+    def apply(self, ctx: TweakContext, option: str | None = None) -> str:
+        msg = super().apply(ctx, option)
+        if "nothing changed" not in msg and not self._apply_live(ctx):
+            msg += " It will take effect after you sign out."
+        return msg
+
+    def after_undo(self, ctx: TweakContext) -> None:
+        self._apply_live(ctx)
+
+
+def _env_dir(var: str, *parts: str) -> Path | None:
+    base = os.environ.get(var)
+    return Path(base, *parts) if base else None
+
+
+def clean_targets(include_shaders: bool, allow_non_windows: bool = False) -> list[tuple[str, Path, float]]:
+    """(label, folder, minimum file age in hours). Temp files younger than a day are left alone (installers in progress).
+    Off Windows this returns nothing: there, "TEMP" can point at folders that aren't Windows temp folders at all."""
+    from .system import IS_WINDOWS
+    if not IS_WINDOWS and not allow_non_windows:
+        return []
+    targets = [("Your temp folder", _env_dir("TEMP"), 24.0), ("Windows temp folder", _env_dir("SystemRoot", "Temp"), 24.0)]
+    if include_shaders:
+        local = "LOCALAPPDATA"
+        targets += [("DirectX shader cache", _env_dir(local, "D3DSCache"), 0.0),
+                    ("NVIDIA shader cache", _env_dir(local, "NVIDIA", "DXCache"), 0.0),
+                    ("NVIDIA OpenGL cache", _env_dir(local, "NVIDIA", "GLCache"), 0.0),
+                    ("AMD shader cache", _env_dir(local, "AMD", "DxCache"), 0.0),
+                    ("AMD DX12 shader cache", _env_dir(local, "AMD", "DxcCache"), 0.0),
+                    ("AMD Vulkan shader cache", _env_dir(local, "AMD", "VkCache"), 0.0),
+                    ("AMD OpenGL cache", _env_dir(local, "AMD", "GLCache"), 0.0),
+                    ("Intel shader cache", _env_dir("USERPROFILE", "AppData", "LocalLow", "Intel", "ShaderCache"), 0.0)]
+    seen: set[str] = set()
+    out = []
+    for label, path, age in targets:
+        if path and path.is_dir() and str(path).lower() not in seen:
+            seen.add(str(path).lower())
+            out.append((label, path, age))
+    return out
+
+
+def _walk_files(root: Path, min_age_h: float):
+    import time as _t
+    cutoff = _t.time() - min_age_h * 3600
+    for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+        dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]   # never follow links/junctions
+        for f in filenames:
+            p = os.path.join(dirpath, f)
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if not os.path.islink(p) and st.st_mtime <= cutoff:
+                yield p, st.st_size
+
+
+class TempCleanTweak(Tweak):
+    id = "temp_clean"
+    name = "Clean temporary files"
+    what_it_does = ("Deletes leftover temporary files (older than a day) from your temp folder and Windows' temp folder, and "
+                    "optionally the graphics shader caches. Frees disk space. It does not raise FPS. Clearing shader caches only "
+                    "helps if a cache is corrupted; games stutter for a while as they rebuild them. Close your games first. "
+                    "Files in use are skipped.")
+    risk: Risk = "safe"
+    reversible = False
+    options = {"temp": "Temp files only", "temp_shaders": "Temp files + shader caches"}
+    default_option = "temp"
+
+    @staticmethod
+    def _targets(ctx: TweakContext, include_shaders: bool) -> list[tuple[str, Path, float]]:
+        return (ctx.clean_targets or clean_targets)(include_shaders)
+
+    def status(self, ctx: TweakContext) -> TweakStatus:
+        total = 0
+        for _label, path, age in self._targets(ctx, True):
+            total += sum(size for _p, size in _walk_files(path, age))
+        return TweakStatus(False, f"About {total / 1e6:,.0f} MB could be cleaned (temp + shader caches)")
+
+    def apply(self, ctx: TweakContext, option: str | None = None) -> str:
+        freed = removed = skipped = 0
+        for label, path, age in self._targets(ctx, option == "temp_shaders"):
+            f_bytes = f_count = f_skip = 0
+            for p, size in list(_walk_files(path, age)):
+                try:
+                    os.remove(p)
+                    f_bytes += size
+                    f_count += 1
+                except OSError:
+                    f_skip += 1                         # in use or protected: leave it
+            for dirpath, dirnames, _files in os.walk(path, topdown=False, followlinks=False):
+                for d in dirnames:
+                    full = os.path.join(dirpath, d)
+                    if not os.path.islink(full):
+                        try:
+                            os.rmdir(full)              # only removes folders that are now empty
+                        except OSError:
+                            pass
+            ctx.log.info("CLEAN   %s: %s — deleted %d files (%.1f MB), skipped %d in use", self.id, path, f_count, f_bytes / 1e6, f_skip)
+            freed, removed, skipped = freed + f_bytes, removed + f_count, skipped + f_skip
+        return f"Deleted {removed:,} files and freed {freed / 1e6:,.0f} MB" + (f"; skipped {skipped:,} in use." if skipped else ".")
+
+
 # ---------------------------------------------------------------------------------------------
 # Engine
 # ---------------------------------------------------------------------------------------------
 
-ALL_TWEAKS: list[Tweak] = [PowerPlanTweak(), GameModeTweak()]
+ALL_TWEAKS: list[Tweak] = [PowerPlanTweak(), GameModeTweak(), GameDVRTweak(), WindowedOptimizationsTweak(),
+                           HardwareGPUSchedulingTweak(), VisualEffectsTweak(), MouseAccelerationTweak(), TempCleanTweak()]
 
 
 @dataclass
@@ -269,6 +513,10 @@ class TweakEngine:
         results = []
         for tweak_id, option in selected.items():
             tweak = self.get(tweak_id)
+            reason = tweak.available(self.ctx)
+            if reason:
+                results.append(ApplyResult(tweak_id, False, f"Not available on this PC: {reason}"))
+                continue
             try:
                 msg = tweak.apply(self.ctx, option)
                 results.append(ApplyResult(tweak_id, True, msg))
@@ -281,7 +529,20 @@ class TweakEngine:
         return results
 
     def undo(self, tweak_id: str) -> list[RestoreResult]:
-        return self.ctx.backup.restore(tweak_id)
+        results = self.ctx.backup.restore(tweak_id)
+        self._after_undo([tweak_id])
+        return results
 
     def undo_all(self) -> list[RestoreResult]:
-        return self.ctx.backup.restore_all()
+        ids = self.ctx.backup.tweak_ids()
+        results = self.ctx.backup.restore_all()
+        self._after_undo(ids)
+        return results
+
+    def _after_undo(self, ids: list[str]) -> None:
+        for t in self.tweaks:
+            if t.id in ids:
+                try:
+                    t.after_undo(self.ctx)
+                except Exception as exc:
+                    self.ctx.log.warning("after-undo step for %s failed: %s", t.id, exc)

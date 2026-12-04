@@ -3,8 +3,12 @@ or on a non-Windows machine). Nothing here touches the real system."""
 from __future__ import annotations
 
 import json
-import re
+import os
+import tempfile
+import time
+from pathlib import Path
 from dataclasses import dataclass, field
+from typing import Callable
 
 from .system import CommandResult, MemoryRegistry, RegValue
 from .tweaks import BALANCED, HIGH_PERFORMANCE, POWER_SAVER, ULTIMATE_PERFORMANCE
@@ -87,4 +91,33 @@ class FakeWindows:
 
 def demo_registry() -> MemoryRegistry:
     """Game Mode switched off, as some 'optimizer' guides tell people to do."""
-    return MemoryRegistry({("HKCU", r"Software\Microsoft\GameBar", "AutoGameModeEnabled"): RegValue(0, "REG_DWORD")})
+    return MemoryRegistry({
+        ("HKCU", r"Software\Microsoft\GameBar", "AutoGameModeEnabled"): RegValue(0, "REG_DWORD"),
+        ("HKLM", r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber"): RegValue("26100", "REG_SZ"),
+        ("HKCU", r"Control Panel\Mouse", "MouseSpeed"): RegValue("1", "REG_SZ"),
+        ("HKCU", r"Control Panel\Mouse", "MouseThreshold1"): RegValue("6", "REG_SZ"),
+        ("HKCU", r"Control Panel\Mouse", "MouseThreshold2"): RegValue("10", "REG_SZ"),
+        ("HKCU", r"Control Panel\Desktop", "UserPreferencesMask"): RegValue(bytes.fromhex("9e1e078012000000"), "REG_BINARY"),
+    })
+
+
+def demo_clean_targets() -> "Callable[[bool], list[tuple[str, Path, float]]]":
+    """A sandbox of fake temp and shader-cache files for demo mode, so cleaning never touches real files."""
+    root = Path(tempfile.mkdtemp(prefix="frameboost-demo-files-"))
+    old = time.time() - 3 * 86400
+    layout = {"Temp": [("setup_8213.log", 120_000), ("old-installer.cab", 42_000_000), ("cache/thumb.db", 3_500_000)],
+              "D3DSCache": [("5ad1/f00.idx", 18_000_000)], "NVIDIA/DXCache": [("ab12.toc", 64_000_000)]}
+    for folder, files in layout.items():
+        for name, size in files:
+            p = root / folder / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with open(p, "wb") as f:
+                f.truncate(size)                     # sparse: takes no real disk space
+            os.utime(p, (old, old))
+
+    def targets(include_shaders: bool) -> list[tuple[str, Path, float]]:
+        out = [("Your temp folder (demo)", root / "Temp", 24.0)]
+        if include_shaders:
+            out += [("DirectX shader cache (demo)", root / "D3DSCache", 0.0), ("NVIDIA shader cache (demo)", root / "NVIDIA/DXCache", 0.0)]
+        return [t for t in out if t[1].is_dir()]
+    return targets

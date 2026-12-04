@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 import customtkinter as ctk
 
-from . import APP_NAME, __version__
+from . import APP_NAME, __version__, updater
 from .backup import BackupError
 from .scan import ScanResult, run_scan
 from .tweaks import Tweak, TweakEngine
@@ -28,6 +28,8 @@ class App(ctk.CTk):
         ctk.set_appearance_mode("dark")
         self.engine, self.backup_error, self.log_path, self.demo = engine, backup_error, log_path, demo
         self.scan: ScanResult | None = None
+        self.settings_path = log_path.parent / "settings.json"
+        self.settings = updater.load_settings(self.settings_path)
         self._jobs: "queue.Queue[Callable[[], None]]" = queue.Queue()
         self.title(f"{APP_NAME} {__version__}" + ("  (demo: nothing on this PC is changed)" if demo else ""))
         self.geometry("1120x740")
@@ -45,6 +47,8 @@ class App(ctk.CTk):
         self.show("scan")
         if backup_error:
             self.after(300, lambda: self.alert("Backup file problem", backup_error))
+        elif not demo and self.settings.get("auto_update", True):
+            self.after(2500, lambda: self.check_updates(quiet=True))
 
     # ------------------------------------------------------------------ plumbing
     def _pump(self) -> None:
@@ -81,7 +85,7 @@ class App(ctk.CTk):
         bar = ctk.CTkFrame(self, width=230, corner_radius=0, fg_color=("#E4E7EC", "#0F1217"))
         bar.grid(row=0, column=0, sticky="nsw")
         bar.grid_propagate(False)
-        bar.grid_rowconfigure(20, weight=1)
+        bar.grid_rowconfigure(18, weight=1)          # spacer: pushes the update + undo controls to the bottom
         ctk.CTkLabel(bar, text="FrameBoost", font=ctk.CTkFont(size=24, weight="bold")).grid(row=0, column=0, padx=22, pady=(26, 0), sticky="w")
         ctk.CTkLabel(bar, text="Honest, reversible tweaks", text_color=MUTED).grid(row=1, column=0, padx=22, pady=(0, 22), sticky="w")
         self.nav: dict[str, ctk.CTkButton] = {}
@@ -93,11 +97,18 @@ class App(ctk.CTk):
                               command=lambda k=key: self.show(k))
             b.grid(row=2 + i, column=0, padx=12, pady=2, sticky="ew")
             self.nav[key] = b
+        self.update_btn = ctk.CTkButton(bar, text="Check for updates", height=32, fg_color="transparent", border_width=1,
+                                        border_color=("#B9C0CB", "#2B323D"), text_color=("#1B1F27", "#DCE1E8"),
+                                        hover_color=("#D5DAE1", "#1E242D"), command=self.check_updates)
+        self.update_btn.grid(row=19, column=0, padx=16, pady=(0, 6), sticky="ew")
+        self.auto_var = ctk.BooleanVar(value=self.settings.get("auto_update", True))
+        ctk.CTkSwitch(bar, text="Check on start", variable=self.auto_var, command=self._toggle_auto,
+                      font=ctk.CTkFont(size=12)).grid(row=20, column=0, padx=20, pady=(0, 14), sticky="sw")
         ctk.CTkButton(bar, text="Undo all changes", height=40, fg_color="transparent", border_width=1,
                       border_color=RED, text_color=RED, hover_color=("#F4DADA", "#2A1719"),
                       command=self.undo_all).grid(row=21, column=0, padx=16, pady=(0, 10), sticky="ew")
         mode = "Demo mode" if self.demo else "Running as administrator"
-        ctk.CTkLabel(bar, text=f"{mode}\nv{__version__}", text_color=MUTED, justify="left",
+        ctk.CTkLabel(bar, text=f"{mode}\nv{updater.current_label()}", text_color=MUTED, justify="left",
                      font=ctk.CTkFont(size=11)).grid(row=22, column=0, padx=22, pady=(0, 18), sticky="w")
 
     def show(self, key: str) -> None:
@@ -112,6 +123,50 @@ class App(ctk.CTk):
                 self.pages[key].destroy()
             self.pages[key] = {"scan": ScanPage, "tweaks": TweaksPage, "log": LogPage}.get(key, ComingSoonPage)(self.content, self, key)
         self.pages[key].grid(row=0, column=0, sticky="nsew")
+
+    # ------------------------------------------------------------------ updates
+    def _toggle_auto(self) -> None:
+        self.settings["auto_update"] = bool(self.auto_var.get())
+        updater.save_settings(self.settings_path, self.settings)
+
+    def check_updates(self, quiet: bool = False) -> None:
+        """quiet=True (on start): say nothing unless there's an update."""
+        self.update_btn.configure(state="disabled", text="Checking…")
+
+        def done(result: Any) -> None:
+            self.update_btn.configure(state="normal", text="Check for updates")
+            if isinstance(result, Exception):
+                if not quiet:
+                    self.alert("Update check failed", str(result))
+                return
+            if result is None:
+                if not quiet:
+                    self.alert("You're up to date", f"FrameBoost {updater.current_label()} is the latest version.")
+                return
+            self.offer_update(result)
+        self.in_background(updater.check, done)
+
+    def offer_update(self, info: updater.UpdateInfo) -> None:
+        notes = f"\n\nWhat's new: {info.notes}" if info.notes else ""
+        if not self.confirm("Update available", f"FrameBoost {info.label} is available (you have {updater.current_label()})."
+                            f"{notes}\n\nUpdate now? It downloads the new version (about 13 MB), checks it against its published "
+                            "checksum, and restarts FrameBoost. Your backups and Undo history are kept.", ok="Update now", cancel="Later"):
+            return
+        self.update_btn.configure(state="disabled", text="Downloading…")
+        dest = self.settings_path.parent / "update"
+
+        def work() -> str:
+            path = updater.download(info, dest)
+            updater.install_and_restart(path)
+            return "restarted"
+
+        def done(result: Any) -> None:
+            self.update_btn.configure(state="normal", text="Check for updates")
+            if isinstance(result, Exception):
+                self.alert("Update didn't install", str(result))
+            else:
+                self.destroy()                        # the new version is starting
+        self.in_background(work, done)
 
     # ------------------------------------------------------------------ actions
     def undo_all(self) -> None:
@@ -312,7 +367,7 @@ class TweaksPage(ctk.CTkFrame):
             return
         self.summary.configure(text="Reading current settings…")
         eng = app.engine
-        app.in_background(lambda: {t.id: t.status(eng.ctx) for t in eng.tweaks}, self.render)
+        app.in_background(lambda: {t.id: (t.status(eng.ctx), t.available(eng.ctx)) for t in eng.tweaks}, self.render)
 
     def render(self, statuses: Any) -> None:
         eng = self.app.engine
@@ -321,31 +376,39 @@ class TweaksPage(ctk.CTkFrame):
             statuses = {}
         self.summary.configure(text="Tick what you want, then press Apply selected.", text_color=MUTED)
         for i, tweak in enumerate(eng.tweaks):
-            self._tweak_card(i, tweak, statuses.get(tweak.id))
-        for j, (title, sub) in enumerate([
-                ("Disable Xbox Game Bar background capture", "Coming next"), ("Visual effects: best performance", "Coming next"),
-                ("Turn off mouse acceleration", "Coming next"), ("Clean temp files and shader cache", "Coming next"),
-                ("Startup apps", "Coming next")]):
+            status, unavailable = statuses.get(tweak.id, (None, None))
+            self._tweak_card(i, tweak, status, unavailable)
+        for j, (title, sub) in enumerate([("Startup apps: see and switch off apps that start with Windows", "Coming next")]):
             c = card(self.list)
             c.grid(row=100 + j, column=0, sticky="ew", padx=2, pady=4)
             ctk.CTkLabel(c, text=title, text_color=MUTED, font=ctk.CTkFont(size=14, weight="bold")).pack(side="left", padx=16, pady=12)
             ctk.CTkLabel(c, text=sub, text_color=MUTED).pack(side="right", padx=16)
 
-    def _tweak_card(self, row: int, t: Tweak, status: Any) -> None:
+    def _tweak_card(self, row: int, t: Tweak, status: Any, unavailable: str | None = None) -> None:
         eng = self.app.engine
         c = card(self.list)
         c.grid(row=row, column=0, sticky="ew", padx=2, pady=4)
         c.grid_columnconfigure(1, weight=1)
         var = ctk.BooleanVar(value=False)                       # never pre-ticked
         self.checks[t.id] = var
-        ctk.CTkCheckBox(c, text="", variable=var, width=24, command=self.update_summary).grid(row=0, column=0, padx=(16, 6), pady=(14, 0), sticky="nw")
+        box = ctk.CTkCheckBox(c, text="", variable=var, width=24, command=self.update_summary)
+        box.grid(row=0, column=0, padx=(16, 6), pady=(14, 0), sticky="nw")
+        if unavailable:
+            box.configure(state="disabled")
         # title row: name, risk badge, then the choice / Undo on the right
         top = ctk.CTkFrame(c, fg_color="transparent")
         top.grid(row=0, column=1, sticky="ew", padx=(0, 16), pady=(12, 0))
         ctk.CTkLabel(top, text=t.name, font=ctk.CTkFont(size=15, weight="bold")).pack(side="left")
         color = GREEN if t.risk == "safe" else AMBER
-        ctk.CTkLabel(top, text=f" {t.risk.upper()} ", fg_color=color, text_color="white", corner_radius=6,
-                     font=ctk.CTkFont(size=11, weight="bold")).pack(side="left", padx=10)
+        badge = lambda text, bg, fg="white": ctk.CTkLabel(top, text=f" {text} ", fg_color=bg, text_color=fg,  # noqa: E731
+                                                          corner_radius=6, font=ctk.CTkFont(size=11, weight="bold"))
+        badge(t.risk.upper(), color).pack(side="left", padx=(10, 4))
+        if not t.reversible:
+            badge("CAN'T BE UNDONE", "transparent", AMBER).pack(side="left", padx=4)
+        when = {"restart": "RESTART", "sign out": "SIGN OUT", "immediately": "INSTANT"}
+        tag = next((v for k, v in when.items() if k in t.note.lower()), None)
+        if tag:
+            badge(tag, ("#D5DAE1", "#2B323D"), ("#3A4250", "#B8C1CE")).pack(side="left", padx=4)
         if eng.ctx.backup.has_backup(t.id):
             ctk.CTkButton(top, text="Undo", width=80, height=28, fg_color="transparent", border_width=1, border_color=RED,
                           text_color=RED, hover_color=("#F4DADA", "#2A1719"), command=lambda: self.undo(t)).pack(side="right")
@@ -357,12 +420,15 @@ class TweaksPage(ctk.CTkFrame):
         desc = ctk.CTkLabel(c, text=t.what_it_does, justify="left", anchor="w", wraplength=700, text_color=("#2A303A", "#C5CCD6"))
         desc.grid(row=1, column=1, sticky="ew", padx=(0, 16), pady=(6, 0))
         c.bind("<Configure>", lambda e, d=desc: d.configure(wraplength=max(300, e.width - 90)), add="+")
-        state = "Now: " + (status.detail if status else "unknown")
-        if status and status.applied:
-            state += "  ✓ already in place"
-        if t.note:
-            state += f"   ·   {t.note}"
-        ctk.CTkLabel(c, text=state, text_color=MUTED, anchor="w").grid(row=2, column=1, sticky="w", pady=(4, 12))
+        if unavailable:
+            state, col = f"Not available on this PC: {unavailable}", AMBER
+        else:
+            state, col = "Now: " + (status.detail if status else "unknown"), MUTED
+            if status and status.applied:
+                state += "  ✓ already in place"
+            if t.note:
+                state += f"   ·   {t.note}"
+        ctk.CTkLabel(c, text=state, text_color=col, anchor="w").grid(row=2, column=1, sticky="w", pady=(4, 12))
 
     def selected(self) -> dict[str, str | None]:
         out: dict[str, str | None] = {}
@@ -384,7 +450,8 @@ class TweaksPage(ctk.CTkFrame):
         lines = []
         for tid, opt in sel.items():
             t = eng.get(tid)
-            lines.append(f"• {t.name}" + (f" ({t.options[opt]})" if opt else "") + f"  [{t.risk}]")
+            lines.append(f"• {t.name}" + (f" ({t.options[opt]})" if opt else "") + f"  [{t.risk}]"
+                         + ("  ⚠ can't be undone: deletes files" if not t.reversible else ""))
         if not self.app.confirm("Apply these tweaks?", "\n".join(lines) + "\n\nFirst a System Restore point is made (this can take up "
                                 "to a minute), then each original setting is saved so you can undo it.", ok="Apply"):
             return

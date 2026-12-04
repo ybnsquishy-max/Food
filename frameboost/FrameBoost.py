@@ -39,14 +39,20 @@ def main(argv: list[str] | None = None) -> int:
                "Start it again and choose Yes when Windows asks.")
         return 1
 
+    if not demo:
+        from frameboost.updater import cleanup_old_copy
+        cleanup_old_copy()                       # remove the previous .exe left by an update
+
     if demo:
-        from frameboost.demo import FakeWindows, demo_registry
+        from frameboost.demo import FakeWindows, demo_clean_targets, demo_registry
         data = Path(tempfile.mkdtemp(prefix="frameboost-demo-"))
         registry, runner = demo_registry(), FakeWindows()
+        cleaner = demo_clean_targets()           # demo mode never deletes real files
     else:
         from frameboost.system import WindowsRegistry
         data = data_dir()
         registry, runner = WindowsRegistry(), SubprocessRunner()
+        cleaner = None
 
     log_path = data / "frameboost.log"
     log = setup_logging(log_path)
@@ -54,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     engine, error = None, None
     try:
         backup = BackupStore(data / "backup.json", registry, log)
-        engine = TweakEngine(TweakContext(registry, runner, backup, log))
+        engine = TweakEngine(TweakContext(registry, runner, backup, log, clean_targets=cleaner))
     except BackupError as exc:
         log.error("BACKUP FILE PROBLEM  %s", exc)
         error = str(exc)
@@ -99,21 +105,26 @@ def self_test(apply_undo: bool, demo: bool) -> int:
             problems.append(f"status {tid}: {st.detail}")
 
     if apply_undo:
-        from frameboost.tweaks import active_scheme
+        # Really apply every reversible tweak, undo them all, and check the registry and power plan are exactly as before.
+        from frameboost.tweaks import RegistryTweak, WindowedOptimizationsTweak, active_scheme
+        watched = {(s.hive, s.path, s.name) for t in engine.tweaks if isinstance(t, RegistryTweak) for s in t.settings}
+        watched.add((WindowedOptimizationsTweak.HIVE, WindowedOptimizationsTweak.PATH, WindowedOptimizationsTweak.NAME))
         game_bar = r"Software\Microsoft\GameBar"
-        orig_plan = active_scheme(runner)
-        orig_reg = {n: registry.read("HKCU", game_bar, n) for n in ("AutoGameModeEnabled", "AllowAutoGameMode")}
+        orig_game_mode = registry.read("HKCU", game_bar, "AutoGameModeEnabled")
         registry.write("HKCU", game_bar, "AutoGameModeEnabled", RegValue(0, "REG_DWORD"))   # start from "off" so there's something to change
+        before_reg = {k: registry.read(*k) for k in watched}
+        orig_plan = active_scheme(runner)
+        reversible = [t for t in engine.tweaks if t.reversible]
         for opt in ("high", "ultimate"):
-            results = engine.apply({"power_plan": opt, "game_mode": None}, lambda msg: (print("RESTORE POINT:", msg), True)[1])
-            for r in results:
+            selected = {t.id: (opt if t.id == "power_plan" else None) for t in reversible}
+            for r in engine.apply(selected, lambda msg: (print("RESTORE POINT:", msg), True)[1]):
                 print(f"APPLY {r.tweak_id} ({opt}): ok={r.ok} {r.message}")
-                if not r.ok:
+                if not r.ok and "Not available" not in r.message:
                     problems.append(f"apply {r.tweak_id} ({opt}): {r.message}")
-            for t in engine.tweaks:
+            for t in reversible:
                 st = t.status(engine.ctx)
                 print(f"AFTER APPLY {t.id}: applied={st.applied} ({st.detail})")
-                if not st.applied:
+                if not st.applied and not t.available(engine.ctx):
                     problems.append(f"{t.id} not applied after apply ({opt})")
             for r in engine.undo_all():
                 print(f"UNDO {r.tweak_id}: ok={r.ok} {r.message}")
@@ -122,12 +133,14 @@ def self_test(apply_undo: bool, demo: bool) -> int:
             now = active_scheme(runner)
             if not now or now.guid != orig_plan.guid:
                 problems.append(f"power plan not restored after {opt}: {now} vs {orig_plan}")
-            if registry.read("HKCU", game_bar, "AutoGameModeEnabled").value != 0:
-                problems.append("Game Mode value not restored")
+            for k, v in before_reg.items():
+                if registry.read(*k) != v:
+                    where = "\\".join(k)
+                    problems.append(f"{where} not restored: {registry.read(*k)} vs {v}")
             if engine.ctx.backup.entries:
                 problems.append(f"backup not empty after undo: {engine.ctx.backup.entries}")
-        for n, v in orig_reg.items():                 # leave the test machine as we found it
-            registry.write("HKCU", game_bar, n, v) if v is not None else registry.delete("HKCU", game_bar, n)
+        # leave the test machine as we found it
+        registry.write("HKCU", game_bar, "AutoGameModeEnabled", orig_game_mode) if orig_game_mode else registry.delete("HKCU", game_bar, "AutoGameModeEnabled")
         print("LOG:\n" + (data / "frameboost.log").read_text(encoding="utf-8"))
 
     print("SELF-TEST", "PASSED" if not problems else "FAILED")

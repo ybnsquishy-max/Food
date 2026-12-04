@@ -16,7 +16,9 @@ A free, open gaming optimizer for Windows 10 and 11 that only does things it can
 | Restore point + JSON backup + per-tweak Undo + Undo all + change log | ✅ |
 | Tweak: High / Ultimate Performance power plan | ✅ |
 | Tweak: Game Mode on | ✅ |
-| Tweaks: Xbox Game Bar capture off, visual effects for performance, mouse acceleration off, temp/shader cache clean, startup apps | Next |
+| Tweaks: Game Bar background capture off, optimizations for windowed games, hardware-accelerated GPU scheduling, visual effects for performance, mouse acceleration off, temp/shader cache clean | ✅ |
+| Auto-update (checks GitHub, asks first, verifies the checksum, keeps the old .exe until the new one is in place) | ✅ |
+| Startup apps | Next |
 | Game launcher (close approved apps, High priority, restore on exit) | Next |
 | Benchmark with PresentMon (average FPS, 1% lows, frame-time graph, history) | Next |
 | Drivers & in-game settings tips | Next |
@@ -59,6 +61,18 @@ This installs the build tools into `.venv`, runs the tests, and creates `dist\Fr
 |---|---|---|
 | **High performance power plan** (safe) | Runs `powercfg /setactive` to High Performance or Ultimate Performance. If that plan is hidden on your PC (common on laptops), it first copies it from the Windows template with `powercfg /duplicatescheme`. | Switches back to your previous plan (or Balanced if you've deleted it since) and deletes the plan FrameBoost created. |
 | **Turn on Game Mode** (safe) | `HKCU\Software\Microsoft\GameBar` → `AutoGameModeEnabled` = 1 and `AllowAutoGameMode` = 1, but only values that aren't already on. Game Mode is on by default in Windows 10/11, so on most PCs this changes nothing. | Restores the old values, or removes them if they weren't there before. |
+| **Turn off Game Bar background capture** (safe) | `HKCU\System\GameConfigStore\GameDVR_Enabled` = 0, `HKCU\…\GameDVR\AppCaptureEnabled` = 0 (and `HistoricalCaptureEnabled` = 0 if it was on). | Same as above. |
+| **Optimizations for windowed games** (safe, Windows 11 22H2+) | Adds `SwapEffectUpgradeEnable=1;` to `HKCU\Software\Microsoft\DirectX\UserGpuPreferences\DirectXUserGlobalSettings`, keeping any other settings in that value. | Restores the exact original text. |
+| **Hardware-accelerated GPU scheduling** (moderate, restart) | `HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\HwSchMode` = 2. | Same as above (restart again). |
+| **Visual effects: best performance** (safe, sign out) | `VisualFXSetting` = 3, `UserPreferencesMask` = `90 12 03 80 10 00 00 00`, `MinAnimate` = "0", `TaskbarAnimations`, `ListviewAlphaSelect`, `ListviewShadow`, `EnableAeroPeek` = 0. Smooth fonts and thumbnails are left alone. | Same as above. |
+| **Turn off mouse acceleration** (safe, instant) | `HKCU\Control Panel\Mouse` → `MouseSpeed`, `MouseThreshold1`, `MouseThreshold2` = "0", applied live with `SystemParametersInfo`. | Restores and re-applies the old values live. |
+| **Clean temporary files** (safe, **can't be undone**) | Deletes files older than a day from `%TEMP%` and `C:\Windows\Temp`; optionally everything in the DirectX/NVIDIA/AMD/Intel shader caches. Skips files in use, never follows links. Doesn't raise FPS; shader caches rebuild (brief stutter). | Not reversible (files are deleted). The restore point doesn't bring back deleted files either. |
+
+Deliberately **not** included: "network throttling", Nagle, CPU priority/"Win32PrioritySeparation", timer-resolution and similar registry tricks found in many optimizers. They have no measurable benefit on modern Windows, and some interfere with anti-cheat.
+
+## Auto-update
+
+When FrameBoost opens (and when you press **Check for updates**) it reads `version.json` from the [latest release](https://github.com/ybnsquishy-max/Food/releases/tag/frameboost-latest). If there's a newer build it **asks first**. If you say yes, it downloads the new `FrameBoost.exe`, checks its SHA256 against `version.json` (and throws it away if they differ), renames the running copy to `FrameBoost.old.exe`, puts the new one in its place (rolling back if anything fails), and restarts. Turn the start-up check off with the **Check on start** switch. The checksum protects against broken or altered downloads in transit; since it comes from the same release, it isn't a code signature.
 
 ## If the restore point can't be made
 

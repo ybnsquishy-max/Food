@@ -38,6 +38,11 @@ jobs:
       - name: Self-test on real Windows (scan, apply both tweaks, undo, check everything is back)
         run: python FrameBoost.py --self-test --apply-undo
 
+      - name: Stamp the build number (used by auto-update)
+        run: |
+          "BUILD = ${{ github.run_number }}" | Out-File -Encoding ascii frameboost\_build.py
+          Get-Content frameboost\_build.py
+
       - name: Build FrameBoost.exe
         run: pyinstaller --noconfirm --clean --onefile --windowed --uac-admin --name FrameBoost --collect-data customtkinter FrameBoost.py
 
@@ -49,11 +54,15 @@ jobs:
           Stop-Process -Id $p.Id -Force
           "FrameBoost.exe started and stayed open."
 
-      - name: Checksum
+      - name: Checksum and version.json (what the app's updater reads)
         run: |
-          $h = (Get-FileHash dist\FrameBoost.exe -Algorithm SHA256).Hash
+          $h = (Get-FileHash dist\FrameBoost.exe -Algorithm SHA256).Hash.ToLower()
           "$h  FrameBoost.exe" | Out-File -Encoding ascii dist\FrameBoost.exe.sha256
-          "SHA256: $h"
+          $version = python -c "from frameboost import __version__; print(__version__)"
+          $msg = (git log -1 --pretty=%s).Trim()
+          @{ version = $version; build = ${{ github.run_number }}; sha256 = $h; notes = $msg } | ConvertTo-Json -Compress |
+            Out-File -Encoding ascii dist\version.json
+          Get-Content dist\version.json
 
       - name: Publish (replaces the previous build)
         env:
@@ -68,5 +77,5 @@ jobs:
 
           SHA256 is in FrameBoost.exe.sha256.
           "@
-          gh release create frameboost-latest dist\FrameBoost.exe dist\FrameBoost.exe.sha256 `
+          gh release create frameboost-latest dist\FrameBoost.exe dist\FrameBoost.exe.sha256 dist\version.json `
             --title "FrameBoost (latest test build)" --notes $notes --prerelease --target ${{ github.sha }}
