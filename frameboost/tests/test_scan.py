@@ -57,3 +57,10 @@ def test_scan_survives_powershell_failure():
             return super().run(args, timeout)
     r = run_scan(Broken(), MemoryRegistry(), TODAY)
     assert r.errors and "Access denied" in r.errors[0] and r.power_plan == "Balanced"
+
+
+def test_virtual_display_adapters_are_not_flagged():
+    gpus = [{"name": "Microsoft Hyper-V Video", "driver_date": "2006-06-21"},
+            {"name": "Microsoft Remote Display Adapter", "driver_date": "2006-06-21"},
+            {"name": "Parsec Virtual Display Adapter", "driver_date": "2021-03-01"}]
+    assert find_warnings(ScanResult(raw={"gpus": gpus}), TODAY) == []

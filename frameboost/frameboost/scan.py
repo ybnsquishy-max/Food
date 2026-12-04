@@ -154,6 +154,8 @@ def find_warnings(r: ScanResult, today: date) -> list[Warning_]:
     for gpu in r.raw.get("gpus") or []:
         d = _parse_date(gpu.get("driver_date"))
         name = gpu.get("name") or "GPU"
+        if _is_virtual_adapter(name):
+            continue
         if d and (today - d).days > 180 and not _is_basic_adapter(name):
             months = (today - d).days // 30
             w.append(Warning_("info", f"{name} driver is about {months} months old ({d:%b %Y}). Newer drivers often fix game performance issues.",
@@ -165,6 +167,17 @@ def find_warnings(r: ScanResult, today: date) -> list[Warning_]:
 
 def _is_basic_adapter(name: str) -> bool:
     return "basic display" in name.lower() or "basic render" in name.lower()
+
+
+_VIRTUAL = ("hyper-v", "virtual", "remote display", "remote desktop", "parsec", "vmware", "virtualbox",
+            "citrix", "spacedesk", "displaylink", "idd", "meta ")
+
+
+def _is_virtual_adapter(name: str) -> bool:
+    """Virtual/remote display adapters (Remote Desktop, Hyper-V, streaming apps): not a real GPU, so their
+    driver age and refresh rate mean nothing for gaming."""
+    n = name.lower()
+    return any(v in n for v in _VIRTUAL)
 
 
 def _parse_date(s: Any) -> date | None:
