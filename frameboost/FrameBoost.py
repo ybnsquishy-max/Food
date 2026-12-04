@@ -48,11 +48,14 @@ def main(argv: list[str] | None = None) -> int:
         data = Path(tempfile.mkdtemp(prefix="frameboost-demo-"))
         registry, runner = demo_registry(), FakeWindows()
         cleaner = demo_clean_targets()           # demo mode never deletes real files
+        mouse = None                             # ...or changes the real mouse settings
     else:
         from frameboost.system import WindowsRegistry
         data = data_dir()
         registry, runner = WindowsRegistry(), SubprocessRunner()
-        cleaner = None
+        from frameboost.system import set_mouse_acceleration
+        from frameboost.tweaks import clean_targets
+        cleaner, mouse = clean_targets, set_mouse_acceleration       # the real system, only here
 
     log_path = data / "frameboost.log"
     log = setup_logging(log_path)
@@ -60,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
     engine, error = None, None
     try:
         backup = BackupStore(data / "backup.json", registry, log)
-        engine = TweakEngine(TweakContext(registry, runner, backup, log, clean_targets=cleaner))
+        engine = TweakEngine(TweakContext(registry, runner, backup, log, clean_targets=cleaner, apply_mouse=mouse))
     except BackupError as exc:
         log.error("BACKUP FILE PROBLEM  %s", exc)
         error = str(exc)
@@ -97,7 +100,11 @@ def self_test(apply_undo: bool, demo: bool) -> int:
     if not scan.power_plan_guid:
         problems.append("scan: power plan not read")
 
-    engine = TweakEngine(TweakContext(registry, runner, BackupStore(data / "backup.json", registry, log), log))
+    # The self-test connects the live mouse setting (it's undone again below) but never the file cleaner.
+    live_mouse = None
+    if not demo:
+        from frameboost.system import set_mouse_acceleration as live_mouse
+    engine = TweakEngine(TweakContext(registry, runner, BackupStore(data / "backup.json", registry, log), log, apply_mouse=live_mouse))
     before = {t.id: t.status(engine.ctx) for t in engine.tweaks}
     for tid, st in before.items():
         print(f"STATUS {tid}: applied={st.applied} ({st.detail})")

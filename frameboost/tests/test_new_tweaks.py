@@ -82,10 +82,22 @@ def test_hags_is_moderate_and_needs_restart(tmp_path):
     assert reg.read("HKLM", r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode").value == 2
 
 
-def test_mouse_says_sign_out_when_it_cant_apply_live(tmp_path):
-    reg, eng, _ = make(tmp_path)
+def test_mouse_without_live_hook_says_sign_out_and_never_touches_the_real_mouse(tmp_path):
+    reg, eng, _ = make(tmp_path)                 # tests/demo: no live hook connected
     [r] = eng.apply({"mouse_accel": None}, YES)
-    assert "sign out" in r.message                              # no live apply off Windows
+    assert "sign out" in r.message
+
+
+def test_mouse_applies_live_and_reapplies_original_on_undo(tmp_path):
+    reg, eng, _ = make(tmp_path, {("HKCU", r"Control Panel\Mouse", "MouseSpeed"): RegValue("1", "REG_SZ"),
+                                  ("HKCU", r"Control Panel\Mouse", "MouseThreshold1"): RegValue("6", "REG_SZ"),
+                                  ("HKCU", r"Control Panel\Mouse", "MouseThreshold2"): RegValue("10", "REG_SZ")})
+    calls = []
+    eng.ctx.apply_mouse = lambda t1, t2, speed: calls.append((t1, t2, speed)) or True
+    [r] = eng.apply({"mouse_accel": None}, YES)
+    assert r.ok and "sign out" not in r.message and calls == [(0, 0, 0)]
+    eng.undo("mouse_accel")
+    assert calls[-1] == (6, 10, 1)
 
 
 # ------------------------------------------------------------------ temp cleaning
@@ -121,12 +133,18 @@ def test_temp_clean_deletes_old_temp_files_only_and_is_not_undoable(tmp_path, mo
     assert not shader.exists() and outside.exists() and young.exists()
 
 
-def test_cleaner_does_nothing_off_windows_by_default(tmp_path, monkeypatch):
+def test_cleaner_does_nothing_unless_connected_to_real_folders(tmp_path, monkeypatch):
     victim = _file(tmp_path / "NotReallyTemp" / "important.doc", 100, 72)
     monkeypatch.setenv("TEMP", str(victim.parent))
-    reg, eng, _ = make(tmp_path)                 # default targets, and this isn't Windows
+    monkeypatch.setattr("frameboost.system.IS_WINDOWS", True)          # even on Windows
+    reg, eng, _ = make(tmp_path)                                       # no clean_targets connected
     [r] = eng.apply({"temp_clean": "temp_shaders"}, YES)
     assert victim.exists() and "Deleted 0 files" in r.message
+
+
+def test_real_cleaner_refuses_off_windows(monkeypatch):
+    monkeypatch.setattr("frameboost.system.IS_WINDOWS", False)
+    assert clean_targets(True) == []
 
 
 def test_demo_mode_cleans_only_its_sandbox(tmp_path, monkeypatch):

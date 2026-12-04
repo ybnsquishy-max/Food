@@ -20,7 +20,7 @@ from .backup import BackupStore, RestoreResult, create_restore_point
 import os
 from pathlib import Path
 
-from .system import Registry, RegValue, Runner, reg_path, set_mouse_acceleration, windows_build
+from .system import Registry, RegValue, Runner, reg_path, windows_build
 
 Risk = Literal["safe", "moderate"]
 
@@ -37,9 +37,11 @@ class TweakContext:
     runner: Runner
     backup: BackupStore
     log: logging.Logger
-    # Which folders "Clean temporary files" may touch. Demo mode and tests pass a sandbox here, so they can
-    # never delete real files. None = the real Windows temp/cache folders (and nothing at all off Windows).
-    clean_targets: "Callable[[bool], list[tuple[str, Path, float]]] | None" = None
+    # Actions that touch the real system outside the registry/command layer. They're switched OFF (None)
+    # unless the real app connects them, so tests and demo mode can never delete files or move the mouse
+    # settings of the machine they run on.
+    clean_targets: "Callable[[bool], list[tuple[str, Path, float]]] | None" = None   # folders cleaning may touch
+    apply_mouse: "Callable[[int, int, int], bool] | None" = None                     # apply mouse settings live
 
 
 class Tweak(ABC):
@@ -358,7 +360,9 @@ class MouseAccelerationTweak(RegistryTweak):
                 return int(v.value) if v else default
             except (TypeError, ValueError):
                 return default
-        return set_mouse_acceleration(num("MouseThreshold1", 6), num("MouseThreshold2", 10), num("MouseSpeed", 1))
+        if ctx.apply_mouse is None:
+            return False
+        return ctx.apply_mouse(num("MouseThreshold1", 6), num("MouseThreshold2", 10), num("MouseSpeed", 1))
 
     def apply(self, ctx: TweakContext, option: str | None = None) -> str:
         msg = super().apply(ctx, option)
@@ -430,7 +434,7 @@ class TempCleanTweak(Tweak):
 
     @staticmethod
     def _targets(ctx: TweakContext, include_shaders: bool) -> list[tuple[str, Path, float]]:
-        return (ctx.clean_targets or clean_targets)(include_shaders)
+        return ctx.clean_targets(include_shaders) if ctx.clean_targets else []
 
     def status(self, ctx: TweakContext) -> TweakStatus:
         total = 0
