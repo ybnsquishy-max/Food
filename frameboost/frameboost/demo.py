@@ -1,0 +1,90 @@
+"""A pretend Windows PC: used by the tests and by `FrameBoost.py --demo` (to try the UI safely,
+or on a non-Windows machine). Nothing here touches the real system."""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+
+from .system import CommandResult, MemoryRegistry, RegValue
+from .tweaks import BALANCED, HIGH_PERFORMANCE, POWER_SAVER, ULTIMATE_PERFORMANCE
+
+DEMO_SCAN = {
+    "os": {"caption": "Microsoft Windows 11 Home", "version": "10.0.26100", "build": 26100, "display_version": "24H2", "ubr": 2605},
+    "cpu": {"name": "AMD Ryzen 5 5600X 6-Core Processor", "cores": 6, "threads": 12, "max_mhz": 3701},
+    "ram": {"total_gb": 15.9, "speed_mhz": 2133, "sticks": 2},
+    "gpus": [{"name": "NVIDIA GeForce RTX 3060", "driver_version": "32.0.15.6094", "driver_date": "2026-10-15",
+              "refresh_hz": 144, "resolution": "1920x1080"}],
+    "disks": [{"name": "Samsung SSD 970 EVO Plus 1TB", "media": "SSD", "bus": "NVMe", "size_gb": 932, "system": True},
+              {"name": "ST2000DM008-2FR102", "media": "HDD", "bus": "SATA", "size_gb": 1863, "system": False}],
+    "system_free_gb": 212.4, "system_size_gb": 930.6,
+    "battery": {"present": False},
+    "startup_apps": 14,
+    "model": "Micro-Star International MS-7C56",
+}
+
+
+@dataclass
+class FakeWindows:
+    """Simulates the commands FrameBoost runs (powercfg, the scan, restore points)."""
+    schemes: dict[str, str] = field(default_factory=lambda: {BALANCED: "Balanced", POWER_SAVER: "Power saver"})
+    active: str = BALANCED
+    scan: dict = field(default_factory=lambda: json.loads(json.dumps(DEMO_SCAN)))
+    restore_point: str = "created"          # "created" | "daily_limit" | "disabled"
+    calls: list[list[str]] = field(default_factory=list)
+    fail: set[str] = field(default_factory=set)   # e.g. {"setactive"}
+    _dup: int = 0
+
+    def run(self, args: list[str], timeout: float = 60) -> CommandResult:
+        self.calls.append(args)
+        if args[0] == "powercfg":
+            return self._powercfg(args[1].lower(), args[2:])
+        if args[0].startswith("powershell"):
+            script = args[-1]
+            if "Checkpoint-Computer" in script:
+                return self._restore_point()
+            if "Win32_OperatingSystem" in script:
+                return CommandResult(0, json.dumps(self.scan))
+        return CommandResult(1, "", f"unknown command {args[0]}")
+
+    def _line(self, guid: str) -> str:
+        return f"Power Scheme GUID: {guid}  ({self.schemes[guid]}){' *' if guid == self.active else ''}"
+
+    def _powercfg(self, cmd: str, rest: list[str]) -> CommandResult:
+        if cmd.strip("/-") in self.fail:
+            return CommandResult(1, "", f"powercfg {cmd} failed (simulated)")
+        if cmd == "/list":
+            return CommandResult(0, "Existing Power Schemes (* Active)\n-----------------------------------\n"
+                                 + "\n".join(self._line(g) for g in self.schemes))
+        if cmd == "/getactivescheme":
+            return CommandResult(0, self._line(self.active))
+        if cmd == "/setactive":
+            if rest[0] not in self.schemes:
+                return CommandResult(1, "", "Unable to perform operation. An unexpected error (0x65b) has occurred")
+            self.active = rest[0]
+            return CommandResult(0, "")
+        if cmd == "/duplicatescheme":
+            names = {HIGH_PERFORMANCE: "High performance", ULTIMATE_PERFORMANCE: "Ultimate Performance"}
+            self._dup += 1
+            new = f"0000000{self._dup}-1111-2222-3333-444444444444"
+            self.schemes[new] = names.get(rest[0], "Copy")
+            return CommandResult(0, f"Power Scheme GUID: {new}  ({self.schemes[new]})")
+        if cmd == "/delete":
+            if rest[0] == self.active:
+                return CommandResult(1, "", "can't delete the active scheme")
+            self.schemes.pop(rest[0], None)
+            return CommandResult(0, "")
+        return CommandResult(1, "", f"unknown powercfg {cmd}")
+
+    def _restore_point(self) -> CommandResult:
+        info = {"created": {"created": True, "warning": "", "error": ""},
+                "daily_limit": {"created": False, "error": "", "warning": "A new system restore point cannot be created because one "
+                                "has already been created within the past 1440 minutes."},
+                "disabled": {"created": False, "warning": "", "error": "The service cannot be started, either because it is disabled."},
+                }[self.restore_point]
+        return CommandResult(0, json.dumps(info))
+
+
+def demo_registry() -> MemoryRegistry:
+    """Game Mode switched off, as some 'optimizer' guides tell people to do."""
+    return MemoryRegistry({("HKCU", r"Software\Microsoft\GameBar", "AutoGameModeEnabled"): RegValue(0, "REG_DWORD")})

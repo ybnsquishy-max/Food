@@ -1,0 +1,463 @@
+"""The FrameBoost window (CustomTkinter, dark)."""
+from __future__ import annotations
+
+import os
+import queue
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import Any, Callable
+
+import customtkinter as ctk
+
+from . import APP_NAME, __version__
+from .backup import BackupError
+from .scan import ScanResult, run_scan
+from .tweaks import Tweak, TweakEngine
+
+ACCENT = "#3B8ED0"
+GREEN, AMBER, RED, MUTED = "#2FA572", "#D99A2B", "#D9534F", "#8A94A6"
+CARD = ("#EDEFF3", "#1E232B")
+PAGE = ("#F5F6F8", "#14181E")
+
+
+class App(ctk.CTk):
+    def __init__(self, engine: TweakEngine | None, backup_error: str | None, log_path: Path, demo: bool) -> None:
+        super().__init__()
+        ctk.set_appearance_mode("dark")
+        self.engine, self.backup_error, self.log_path, self.demo = engine, backup_error, log_path, demo
+        self.scan: ScanResult | None = None
+        self._jobs: "queue.Queue[Callable[[], None]]" = queue.Queue()
+        self.title(f"{APP_NAME} {__version__}" + ("  (demo: nothing on this PC is changed)" if demo else ""))
+        self.geometry("1120x740")
+        self.minsize(940, 620)
+        self.configure(fg_color=PAGE)
+        self.grid_columnconfigure(1, weight=1)
+        self.grid_rowconfigure(0, weight=1)
+        self._build_sidebar()
+        self.pages: dict[str, ctk.CTkFrame] = {}
+        self.content = ctk.CTkFrame(self, fg_color="transparent")
+        self.content.grid(row=0, column=1, sticky="nsew", padx=24, pady=20)
+        self.content.grid_columnconfigure(0, weight=1)
+        self.content.grid_rowconfigure(0, weight=1)
+        self.after(50, self._pump)
+        self.show("scan")
+        if backup_error:
+            self.after(300, lambda: self.alert("Backup file problem", backup_error))
+
+    # ------------------------------------------------------------------ plumbing
+    def _pump(self) -> None:
+        while not self._jobs.empty():
+            self._jobs.get_nowait()()
+        self.after(50, self._pump)
+
+    def in_background(self, work: Callable[[], Any], done: Callable[[Any], None]) -> None:
+        """Run slow work off the UI thread, then call `done(result)` back on it."""
+        def runner() -> None:
+            try:
+                result: Any = work()
+            except Exception as exc:  # shown to the user rather than lost
+                result = exc
+            self._jobs.put(lambda: done(result))
+        threading.Thread(target=runner, daemon=True).start()
+
+    def ask_from_worker(self, title: str, message: str) -> bool:
+        """Ask a yes/no question from a background thread (blocks that thread until answered)."""
+        answer: dict[str, bool] = {}
+        ready = threading.Event()
+        self._jobs.put(lambda: (answer.__setitem__("v", self.confirm(title, message)), ready.set()))
+        ready.wait()
+        return answer["v"]
+
+    def confirm(self, title: str, message: str, ok: str = "Continue", cancel: str = "Cancel") -> bool:
+        return Dialog(self, title, message, ok, cancel).result
+
+    def alert(self, title: str, message: str) -> None:
+        Dialog(self, title, message, "OK", None)
+
+    # ------------------------------------------------------------------ layout
+    def _build_sidebar(self) -> None:
+        bar = ctk.CTkFrame(self, width=230, corner_radius=0, fg_color=("#E4E7EC", "#0F1217"))
+        bar.grid(row=0, column=0, sticky="nsw")
+        bar.grid_propagate(False)
+        bar.grid_rowconfigure(20, weight=1)
+        ctk.CTkLabel(bar, text="FrameBoost", font=ctk.CTkFont(size=24, weight="bold")).grid(row=0, column=0, padx=22, pady=(26, 0), sticky="w")
+        ctk.CTkLabel(bar, text="Honest, reversible tweaks", text_color=MUTED).grid(row=1, column=0, padx=22, pady=(0, 22), sticky="w")
+        self.nav: dict[str, ctk.CTkButton] = {}
+        items = [("scan", "System scan"), ("tweaks", "Tweaks"), ("launcher", "Game launcher"),
+                 ("benchmark", "Benchmark"), ("tips", "Drivers & tips"), ("log", "Change log")]
+        for i, (key, label) in enumerate(items):
+            b = ctk.CTkButton(bar, text=label, anchor="w", height=38, corner_radius=8, fg_color="transparent",
+                              text_color=("#1B1F27", "#DCE1E8"), hover_color=("#D5DAE1", "#1E242D"),
+                              command=lambda k=key: self.show(k))
+            b.grid(row=2 + i, column=0, padx=12, pady=2, sticky="ew")
+            self.nav[key] = b
+        ctk.CTkButton(bar, text="Undo all changes", height=40, fg_color="transparent", border_width=1,
+                      border_color=RED, text_color=RED, hover_color=("#F4DADA", "#2A1719"),
+                      command=self.undo_all).grid(row=21, column=0, padx=16, pady=(0, 10), sticky="ew")
+        mode = "Demo mode" if self.demo else "Running as administrator"
+        ctk.CTkLabel(bar, text=f"{mode}\nv{__version__}", text_color=MUTED, justify="left",
+                     font=ctk.CTkFont(size=11)).grid(row=22, column=0, padx=22, pady=(0, 18), sticky="w")
+
+    def show(self, key: str) -> None:
+        for k, b in self.nav.items():
+            b.configure(fg_color=(ACCENT if k == key else "transparent"),
+                        text_color=("white" if k == key else ("#1B1F27", "#DCE1E8")))
+        for p in self.pages.values():
+            p.grid_forget()
+        stale_scan = key == "scan" and self.scan is None          # something changed since the last scan
+        if key not in self.pages or key in ("tweaks", "log") or stale_scan:
+            if key in self.pages:
+                self.pages[key].destroy()
+            self.pages[key] = {"scan": ScanPage, "tweaks": TweaksPage, "log": LogPage}.get(key, ComingSoonPage)(self.content, self, key)
+        self.pages[key].grid(row=0, column=0, sticky="nsew")
+
+    # ------------------------------------------------------------------ actions
+    def undo_all(self) -> None:
+        if self.engine is None:
+            return self.alert("Can't undo", self.backup_error or "FrameBoost isn't ready.")
+        ids = self.engine.ctx.backup.tweak_ids()
+        if not ids:
+            return self.alert("Nothing to undo", "FrameBoost hasn't changed anything on this PC (or it's all been undone already).")
+        names = [self.engine.get(i).name if any(t.id == i for t in self.engine.tweaks) else i for i in ids]
+        if not self.confirm("Undo all changes?", "This puts these settings back exactly as they were:\n\n• " + "\n• ".join(names),
+                            ok="Undo all"):
+            return
+        self.in_background(self.engine.undo_all, self._after_undo)
+
+    def _after_undo(self, results: Any) -> None:
+        self.scan = None                          # settings changed: the next visit to Scan re-scans
+        if isinstance(results, Exception):
+            return self.alert("Undo failed", str(results))
+        failed = [r for r in results if not r.ok]
+        lines = [("✓ " if r.ok else "✗ ") + r.message for r in results]
+        self.alert("Undo finished" if not failed else "Undo finished with problems",
+                   "\n".join(lines) + ("\n\nYou can press Undo again to retry, or use the System Restore point." if failed else ""))
+        if "tweaks" in self.pages:
+            self.show("tweaks")
+
+
+# ====================================================================================== dialogs
+
+class Dialog(ctk.CTkToplevel):
+    def __init__(self, master: App, title: str, message: str, ok: str, cancel: str | None) -> None:
+        super().__init__(master)
+        self.result = False
+        self.title(title)
+        self.configure(fg_color=PAGE)
+        self.resizable(False, False)
+        self.transient(master)
+        ctk.CTkLabel(self, text=title, font=ctk.CTkFont(size=18, weight="bold")).pack(padx=26, pady=(22, 8), anchor="w")
+        ctk.CTkLabel(self, text=message, justify="left", wraplength=460).pack(padx=26, pady=(0, 18), anchor="w")
+        row = ctk.CTkFrame(self, fg_color="transparent")
+        row.pack(padx=26, pady=(0, 22), fill="x")
+        ctk.CTkButton(row, text=ok, width=120, command=self._ok).pack(side="right")
+        if cancel:
+            ctk.CTkButton(row, text=cancel, width=100, fg_color="transparent", border_width=1,
+                          text_color=("#1B1F27", "#DCE1E8"), command=self.destroy).pack(side="right", padx=(0, 10))
+        self.after(20, self._center)
+        self.grab_set()
+        self.wait_window()
+
+    def _center(self) -> None:
+        self.update_idletasks()
+        m = self.master
+        x = m.winfo_rootx() + (m.winfo_width() - self.winfo_width()) // 2
+        y = m.winfo_rooty() + (m.winfo_height() - self.winfo_height()) // 3
+        self.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        self.lift()
+        self.focus_force()
+
+    def _ok(self) -> None:
+        self.result = True
+        self.destroy()
+
+
+# ====================================================================================== pages
+
+def heading(parent: Any, title: str, subtitle: str = "") -> ctk.CTkFrame:
+    f = ctk.CTkFrame(parent, fg_color="transparent")
+    ctk.CTkLabel(f, text=title, font=ctk.CTkFont(size=26, weight="bold")).pack(anchor="w")
+    if subtitle:
+        ctk.CTkLabel(f, text=subtitle, text_color=MUTED, justify="left", wraplength=760).pack(anchor="w", pady=(2, 0))
+    return f
+
+
+def card(parent: Any, **kw: Any) -> ctk.CTkFrame:
+    return ctk.CTkFrame(parent, fg_color=CARD, corner_radius=12, **kw)
+
+
+class ScanPage(ctk.CTkFrame):
+    def __init__(self, master: Any, app: App, key: str) -> None:
+        super().__init__(master, fg_color="transparent")
+        self.app = app
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(2, weight=1)
+        top = ctk.CTkFrame(self, fg_color="transparent")
+        top.grid(row=0, column=0, sticky="ew")
+        top.grid_columnconfigure(0, weight=1)
+        heading(top, "System scan", "What's in this PC and how Windows is set up. Scanning only reads; it never changes anything.").grid(row=0, column=0, sticky="w")
+        self.button = ctk.CTkButton(top, text="Scan again", width=120, command=self.run)
+        self.button.grid(row=0, column=1, sticky="ne")
+        self.status = ctk.CTkLabel(self, text="", text_color=MUTED)
+        self.status.grid(row=1, column=0, sticky="w", pady=(10, 4))
+        self.body = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        self.body.grid(row=2, column=0, sticky="nsew")
+        self.body.grid_columnconfigure((0, 1, 2), weight=1, uniform="c")
+        if app.scan:
+            self.render(app.scan)
+        else:
+            self.run()
+
+    def run(self) -> None:
+        self.button.configure(state="disabled")
+        self.status.configure(text="Scanning… (a few seconds)")
+        eng = self.app.engine
+        if eng is None:
+            self.status.configure(text=self.app.backup_error or "Not ready.")
+            return
+        self.app.in_background(lambda: run_scan(eng.ctx.runner, eng.ctx.registry), self.done)
+
+    def done(self, result: Any) -> None:
+        self.button.configure(state="normal")
+        if isinstance(result, Exception):
+            self.status.configure(text=f"Scan failed: {result}", text_color=RED)
+            return
+        self.app.scan = result
+        self.render(result)
+
+    def render(self, r: ScanResult) -> None:
+        for w in self.body.winfo_children():
+            w.destroy()
+        self.status.configure(text=r.get("model", default="") or "", text_color=MUTED)
+        row = 0
+        if r.warnings or r.errors:
+            box = card(self.body)
+            box.grid(row=row, column=0, columnspan=3, sticky="ew", padx=4, pady=(0, 12))
+            ctk.CTkLabel(box, text="Worth a look", font=ctk.CTkFont(size=16, weight="bold")).pack(anchor="w", padx=16, pady=(12, 4))
+            for e in r.errors:
+                self._warning_row(box, "✗", RED, e, "")
+            for w in r.warnings:
+                hint = {"power_plan": "Fix it in Tweaks", "game_mode": "Fix it in Tweaks",
+                        "startup_apps": "Startup apps (coming next)"}.get(w.fix, w.fix)
+                self._warning_row(box, "!" if w.severity == "warning" else "i", AMBER if w.severity == "warning" else ACCENT, w.message, hint)
+            ctk.CTkFrame(box, height=8, fg_color="transparent").pack()
+            row += 1
+        gpus = r.get("gpus", default=[]) or []
+        tiles = [
+            ("Processor", r.get("cpu", "name", default="?"),
+             f"{r.get('cpu', 'cores', default='?')} cores / {r.get('cpu', 'threads', default='?')} threads"),
+            ("Graphics", gpus[0]["name"] if gpus else "?",
+             f"Driver {gpus[0].get('driver_version', '?')} ({gpus[0].get('driver_date') or 'date unknown'})" if gpus else ""),
+            ("Memory", f"{r.get('ram', 'total_gb', default='?')} GB",
+             f"{r.get('ram', 'sticks', default='?')} stick(s) at {r.get('ram', 'speed_mhz', default='?')} MHz"),
+            ("Windows drive", r.storage_type, f"{r.get('system_free_gb', default='?')} GB free of {r.get('system_size_gb', default='?')} GB"),
+            ("Windows", r.get("os", "caption", default="?"),
+             f"{r.get('os', 'display_version', default='')} build {r.get('os', 'build', default='?')}.{r.get('os', 'ubr', default='')}"),
+            ("Display", gpus[0].get("resolution", "?") if gpus else "?", f"{gpus[0].get('refresh_hz', '?')} Hz" if gpus else ""),
+            ("Power plan", r.power_plan, "Performance plan" if r.power_plan_guid and not any(w.fix == "power_plan" for w in r.warnings) else ""),
+            ("Game Mode", {True: "On", False: "Off", None: "Unknown"}[r.game_mode_on], ""),
+            ("Startup apps", str(r.raw.get("startup_apps", "?")), "start with Windows"),
+        ]
+        if r.is_laptop:
+            b = r.raw.get("battery") or {}
+            tiles.append(("Battery", f"{b.get('percent', '?')}%", "On battery" if r.on_battery else "Plugged in"))
+        for i, (label, value, sub) in enumerate(tiles):
+            t = card(self.body)
+            t.grid(row=row + i // 3, column=i % 3, sticky="nsew", padx=4, pady=4)
+            ctk.CTkLabel(t, text=label.upper(), text_color=MUTED, font=ctk.CTkFont(size=11, weight="bold")).pack(anchor="w", padx=14, pady=(12, 0))
+            ctk.CTkLabel(t, text=str(value), font=ctk.CTkFont(size=15, weight="bold"), wraplength=230, justify="left").pack(anchor="w", padx=14)
+            ctk.CTkLabel(t, text=sub, text_color=MUTED, wraplength=230, justify="left").pack(anchor="w", padx=14, pady=(0, 12))
+        if len(gpus) > 1:
+            extra = ", ".join(f"{g['name']} (driver {g.get('driver_version', '?')})" for g in gpus[1:])
+            ctk.CTkLabel(self.body, text=f"Other graphics adapters: {extra}", text_color=MUTED).grid(
+                row=row + 4, column=0, columnspan=3, sticky="w", padx=6, pady=6)
+
+    def _warning_row(self, box: Any, icon: str, color: str, text: str, hint: str) -> None:
+        f = ctk.CTkFrame(box, fg_color="transparent")
+        f.pack(fill="x", padx=16, pady=3)
+        ctk.CTkLabel(f, text=icon, width=22, height=22, corner_radius=11, fg_color=color, text_color="white",
+                     font=ctk.CTkFont(weight="bold")).pack(side="left", anchor="n")
+        ctk.CTkLabel(f, text=text, justify="left", wraplength=640).pack(side="left", padx=10, anchor="w")
+        if hint:
+            ctk.CTkLabel(f, text=hint, text_color=MUTED).pack(side="right", anchor="n")
+
+
+class TweaksPage(ctk.CTkFrame):
+    def __init__(self, master: Any, app: App, key: str) -> None:
+        super().__init__(master, fg_color="transparent")
+        self.app = app
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(1, weight=1)
+        heading(self, "Tweaks", "Nothing changes until you tick a tweak and press Apply. Before the first change, FrameBoost makes a "
+                "System Restore point and saves every setting it will touch, so each tweak can be undone. These tweaks never touch "
+                "Windows Defender, Windows Update, CPU security protections, or anything anti-cheat software checks."
+                ).grid(row=0, column=0, sticky="w")
+        self.list = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        self.list.grid(row=1, column=0, sticky="nsew", pady=(14, 8))
+        self.list.grid_columnconfigure(0, weight=1)
+        bottom = ctk.CTkFrame(self, fg_color="transparent")
+        bottom.grid(row=2, column=0, sticky="ew")
+        bottom.grid_columnconfigure(0, weight=1)
+        self.summary = ctk.CTkLabel(bottom, text="", text_color=MUTED, justify="left", wraplength=640)
+        self.summary.grid(row=0, column=0, sticky="w")
+        self.apply_btn = ctk.CTkButton(bottom, text="Apply selected", width=160, height=40, command=self.apply)
+        self.apply_btn.grid(row=0, column=1, sticky="e")
+        self.checks: dict[str, ctk.BooleanVar] = {}
+        self.choices: dict[str, ctk.StringVar] = {}
+        if app.engine is None:
+            self.apply_btn.configure(state="disabled")
+            self.summary.configure(text=app.backup_error or "", text_color=RED)
+            return
+        self.summary.configure(text="Reading current settings…")
+        eng = app.engine
+        app.in_background(lambda: {t.id: t.status(eng.ctx) for t in eng.tweaks}, self.render)
+
+    def render(self, statuses: Any) -> None:
+        eng = self.app.engine
+        if isinstance(statuses, Exception):
+            self.summary.configure(text=f"Couldn't read settings: {statuses}", text_color=RED)
+            statuses = {}
+        self.summary.configure(text="Tick what you want, then press Apply selected.", text_color=MUTED)
+        for i, tweak in enumerate(eng.tweaks):
+            self._tweak_card(i, tweak, statuses.get(tweak.id))
+        for j, (title, sub) in enumerate([
+                ("Disable Xbox Game Bar background capture", "Coming next"), ("Visual effects: best performance", "Coming next"),
+                ("Turn off mouse acceleration", "Coming next"), ("Clean temp files and shader cache", "Coming next"),
+                ("Startup apps", "Coming next")]):
+            c = card(self.list)
+            c.grid(row=100 + j, column=0, sticky="ew", padx=2, pady=4)
+            ctk.CTkLabel(c, text=title, text_color=MUTED, font=ctk.CTkFont(size=14, weight="bold")).pack(side="left", padx=16, pady=12)
+            ctk.CTkLabel(c, text=sub, text_color=MUTED).pack(side="right", padx=16)
+
+    def _tweak_card(self, row: int, t: Tweak, status: Any) -> None:
+        eng = self.app.engine
+        c = card(self.list)
+        c.grid(row=row, column=0, sticky="ew", padx=2, pady=4)
+        c.grid_columnconfigure(1, weight=1)
+        var = ctk.BooleanVar(value=False)                       # never pre-ticked
+        self.checks[t.id] = var
+        ctk.CTkCheckBox(c, text="", variable=var, width=24, command=self.update_summary).grid(row=0, column=0, padx=(16, 6), pady=(14, 0), sticky="nw")
+        # title row: name, risk badge, then the choice / Undo on the right
+        top = ctk.CTkFrame(c, fg_color="transparent")
+        top.grid(row=0, column=1, sticky="ew", padx=(0, 16), pady=(12, 0))
+        ctk.CTkLabel(top, text=t.name, font=ctk.CTkFont(size=15, weight="bold")).pack(side="left")
+        color = GREEN if t.risk == "safe" else AMBER
+        ctk.CTkLabel(top, text=f" {t.risk.upper()} ", fg_color=color, text_color="white", corner_radius=6,
+                     font=ctk.CTkFont(size=11, weight="bold")).pack(side="left", padx=10)
+        if eng.ctx.backup.has_backup(t.id):
+            ctk.CTkButton(top, text="Undo", width=80, height=28, fg_color="transparent", border_width=1, border_color=RED,
+                          text_color=RED, hover_color=("#F4DADA", "#2A1719"), command=lambda: self.undo(t)).pack(side="right")
+        if t.options:
+            v = ctk.StringVar(value=t.options[t.default_option or next(iter(t.options))])
+            self.choices[t.id] = v
+            ctk.CTkOptionMenu(top, values=list(t.options.values()), variable=v, width=190, height=28).pack(side="right", padx=(0, 8))
+        # description gets the full width and re-wraps when the window is resized
+        desc = ctk.CTkLabel(c, text=t.what_it_does, justify="left", anchor="w", wraplength=700, text_color=("#2A303A", "#C5CCD6"))
+        desc.grid(row=1, column=1, sticky="ew", padx=(0, 16), pady=(6, 0))
+        c.bind("<Configure>", lambda e, d=desc: d.configure(wraplength=max(300, e.width - 90)), add="+")
+        state = "Now: " + (status.detail if status else "unknown")
+        if status and status.applied:
+            state += "  ✓ already in place"
+        if t.note:
+            state += f"   ·   {t.note}"
+        ctk.CTkLabel(c, text=state, text_color=MUTED, anchor="w").grid(row=2, column=1, sticky="w", pady=(4, 12))
+
+    def selected(self) -> dict[str, str | None]:
+        out: dict[str, str | None] = {}
+        for t in self.app.engine.tweaks:
+            if self.checks.get(t.id) and self.checks[t.id].get():
+                label = self.choices[t.id].get() if t.id in self.choices else None
+                out[t.id] = next((k for k, v in t.options.items() if v == label), None) if label else None
+        return out
+
+    def update_summary(self) -> None:
+        n = len(self.selected())
+        self.summary.configure(text=f"{n} tweak{'s' if n != 1 else ''} selected." if n else "Tick what you want, then press Apply selected.")
+
+    def apply(self) -> None:
+        sel = self.selected()
+        if not sel:
+            return self.app.alert("Nothing selected", "Tick at least one tweak first.")
+        eng = self.app.engine
+        lines = []
+        for tid, opt in sel.items():
+            t = eng.get(tid)
+            lines.append(f"• {t.name}" + (f" ({t.options[opt]})" if opt else "") + f"  [{t.risk}]")
+        if not self.app.confirm("Apply these tweaks?", "\n".join(lines) + "\n\nFirst a System Restore point is made (this can take up "
+                                "to a minute), then each original setting is saved so you can undo it.", ok="Apply"):
+            return
+        self.apply_btn.configure(state="disabled", text="Working…")
+        self.summary.configure(text="Making a System Restore point and backing up settings…", text_color=MUTED)
+        ask = lambda msg: self.app.ask_from_worker("No restore point", msg + "\n\nFrameBoost's own backup still lets you undo "  # noqa: E731
+                                                   "every tweak. Continue without a new restore point?")
+        self.app.in_background(lambda: eng.apply(sel, ask), self.applied)
+
+    def applied(self, results: Any) -> None:
+        if isinstance(results, Exception):
+            self.app.alert("Something went wrong", str(results))
+        else:
+            ok = all(r.ok for r in results)
+            self.app.alert("Done" if ok else "Finished with problems",
+                           "\n".join(("✓ " if r.ok else "✗ ") + f"{self.app.engine.get(r.tweak_id).name}: {r.message}" for r in results)
+                           + "\n\nEvery change is listed in the Change log.")
+        self.app.scan = None
+        self.app.show("tweaks")
+
+    def undo(self, t: Tweak) -> None:
+        if not self.app.confirm(f"Undo “{t.name}”?", "This puts the original settings back.", ok="Undo"):
+            return
+        self.app.in_background(lambda: self.app.engine.undo(t.id), self.app._after_undo)
+
+
+class LogPage(ctk.CTkFrame):
+    def __init__(self, master: Any, app: App, key: str) -> None:
+        super().__init__(master, fg_color="transparent")
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(1, weight=1)
+        top = ctk.CTkFrame(self, fg_color="transparent")
+        top.grid(row=0, column=0, sticky="ew")
+        top.grid_columnconfigure(0, weight=1)
+        heading(top, "Change log", f"Every backup, change and undo, in plain text: {app.log_path}").grid(row=0, column=0, sticky="w")
+        ctk.CTkButton(top, text="Open folder", width=120, command=lambda: open_folder(app.log_path.parent)).grid(row=0, column=1, sticky="ne")
+        box = ctk.CTkTextbox(self, font=ctk.CTkFont(family="Consolas", size=12), wrap="none")
+        box.grid(row=1, column=0, sticky="nsew", pady=(14, 0))
+        try:
+            lines = app.log_path.read_text(encoding="utf-8").splitlines()[-400:]
+            box.insert("1.0", "\n".join(lines) or "Nothing logged yet.")
+        except OSError:
+            box.insert("1.0", "Nothing logged yet.")
+        box.configure(state="disabled")
+        box.see("end")
+        box.xview_moveto(0)                       # start of the line, not the end of the longest one
+
+
+class ComingSoonPage(ctk.CTkFrame):
+    TEXT = {
+        "launcher": ("Game launcher", "Pick a game's .exe. FrameBoost closes the background apps you've approved, sets the game to High "
+                     "priority (never Realtime), and puts everything back when the game closes."),
+        "benchmark": ("Benchmark", "Record 60 seconds of gameplay with PresentMon and see average FPS, 1% lows and a frame-time graph, "
+                      "before and after tweaks, saved as history. Real numbers, no made-up \"boost\" claims."),
+        "tips": ("Drivers & tips", "Links to the official NVIDIA, AMD and Intel driver pages, plus recommended in-game settings for CS2, "
+                 "Valorant, Apex Legends, Fortnite and Overwatch 2."),
+    }
+
+    def __init__(self, master: Any, app: App, key: str) -> None:
+        super().__init__(master, fg_color="transparent")
+        title, text = self.TEXT.get(key, (key, ""))
+        heading(self, title).pack(anchor="w")
+        c = card(self)
+        c.pack(fill="x", pady=16)
+        ctk.CTkLabel(c, text="Coming in the next update", font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w", padx=18, pady=(14, 2))
+        ctk.CTkLabel(c, text=text, justify="left", wraplength=700, text_color=MUTED).pack(anchor="w", padx=18, pady=(0, 16))
+
+
+def open_folder(path: Path) -> None:
+    try:
+        if sys.platform == "win32":
+            os.startfile(path)  # type: ignore[attr-defined]
+        else:
+            subprocess.Popen(["xdg-open", str(path)])
+    except OSError:
+        pass
