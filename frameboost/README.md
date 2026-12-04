@@ -21,6 +21,12 @@ A free, open gaming optimizer for Windows 10 and 11 that only does things it can
 | Benchmark with PresentMon (average FPS, 1% lows, frame-time graph, history) | Next |
 | Drivers & in-game settings tips | Next |
 
+## Download
+
+**[FrameBoost.exe (latest test build)](https://github.com/ybnsquishy-max/Food/releases/download/frameboost-latest/FrameBoost.exe)**: one file, nothing to install. It's built automatically on a fresh Windows machine by `.github/workflows/frameboost.yml`, which first runs the tests and a real-Windows self-test (scan, apply both tweaks, undo, check everything is back). Its SHA256 checksum is published next to it on the [release page](https://github.com/ybnsquishy-max/Food/releases/tag/frameboost-latest).
+
+Try it first with `FrameBoost.exe --demo`, which uses a pretend PC and changes nothing. (Or `python FrameBoost.py --self-test` prints what FrameBoost sees on your PC without changing anything.)
+
 ## Run it from source
 
 You need **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/) (tick *Add python.exe to PATH*).

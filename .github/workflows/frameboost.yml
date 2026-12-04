@@ -1,0 +1,72 @@
+name: Build FrameBoost.exe
+
+# Builds FrameBoost.exe on a fresh Windows machine, tests it for real, and publishes it at
+# https://github.com/<owner>/<repo>/releases/tag/frameboost-latest
+on:
+  push:
+    branches: [main, claude/friendly-goldberg-fcomqu]
+    paths: ['frameboost/**', '.github/workflows/frameboost.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: frameboost-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: frameboost
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
+
+      - name: Unit tests
+        run: python -m pytest tests -q
+
+      - name: Self-test on real Windows (scan, apply both tweaks, undo, check everything is back)
+        run: python FrameBoost.py --self-test --apply-undo
+
+      - name: Build FrameBoost.exe
+        run: pyinstaller --noconfirm --clean --onefile --windowed --uac-admin --name FrameBoost --collect-data customtkinter FrameBoost.py
+
+      - name: Check the .exe opens (demo mode, 15 seconds)
+        run: |
+          $p = Start-Process -FilePath dist\FrameBoost.exe -ArgumentList '--demo' -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { throw "FrameBoost.exe exited early with code $($p.ExitCode)" }
+          Stop-Process -Id $p.Id -Force
+          "FrameBoost.exe started and stayed open."
+
+      - name: Checksum
+        run: |
+          $h = (Get-FileHash dist\FrameBoost.exe -Algorithm SHA256).Hash
+          "$h  FrameBoost.exe" | Out-File -Encoding ascii dist\FrameBoost.exe.sha256
+          "SHA256: $h"
+
+      - name: Publish (replaces the previous build)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete frameboost-latest --cleanup-tag --yes 2>$null
+          $notes = @"
+          FrameBoost test build from commit ${{ github.sha }} (branch ${{ github.ref_name }}).
+
+          Unsigned build: Windows may say "Windows protected your PC" - choose More info, then Run anyway.
+          Try it first with: FrameBoost.exe --demo   (a pretend PC; nothing is changed)
+
+          SHA256 is in FrameBoost.exe.sha256.
+          "@
+          gh release create frameboost-latest dist\FrameBoost.exe dist\FrameBoost.exe.sha256 `
+            --title "FrameBoost (latest test build)" --notes $notes --prerelease --target ${{ github.sha }}
