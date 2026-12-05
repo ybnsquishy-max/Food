@@ -14,7 +14,7 @@ import customtkinter as ctk
 from . import APP_NAME, __version__, updater
 from .backup import BackupError
 from . import launcher as gl
-from . import tips
+from . import fortnite, tips
 from .scan import ScanResult, run_scan
 from .startup import StartupAppTweak, startup_tweaks
 from .tweaks import Tweak, TweakEngine
@@ -180,6 +180,8 @@ class App(ctk.CTk):
         except StopIteration:
             if tweak_id.startswith("startup:"):
                 return f"Startup app: {tweak_id.split(':', 3)[3]}"
+            if tweak_id == "fortnite_settings":
+                return "Fortnite settings file"
             if tweak_id.startswith("gpu_pref:"):
                 return f"High-performance GPU for {tweak_id.split(':', 1)[1]}"
             return tweak_id
@@ -742,8 +744,8 @@ class TargetPage(ctk.CTkFrame):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(2, weight=1)
         heading(self, "Target FPS & tips", "Choose a game and the FPS you want. FrameBoost lists the in-game settings to use, how to "
-                "lock your FPS at that number, and what to try if you're still short, matched to your graphics card. It doesn't "
-                "change game files, and it doesn't guess FPS numbers: the Benchmark will measure the real result.").grid(row=0, column=0, sticky="w")
+                "lock your FPS at that number, and what to try if you're still short, matched to your graphics card. For Fortnite it "
+                "can also write them into your settings file for you (backed up, with Undo). It never guesses FPS numbers.").grid(row=0, column=0, sticky="w")
         bar = ctk.CTkFrame(self, fg_color="transparent")
         bar.grid(row=1, column=0, sticky="ew", pady=12)
         self.hz = self._screen_hz()
@@ -822,6 +824,8 @@ class TargetPage(ctk.CTkFrame):
             if note:
                 ctk.CTkLabel(c, text=note, anchor="w", text_color=MUTED, wraplength=360, justify="left").grid(row=i, column=2, sticky="w", padx=(8, 16))
         ctk.CTkFrame(c, height=8, fg_color="transparent").grid(row=99, column=0)
+        if g.key == "fortnite":
+            self._fortnite_card(block("Apply to Fortnite's settings file"), p)
         c = block(f"Lock your FPS at {p.cap.split()[-1] if p.cap.split()[-1].isdigit() else target}")
         para(c, 1, p.cap)
         para(c, 2, "A steady cap feels smoother than FPS that jumps around, and your graphics card runs cooler.", MUTED)
@@ -841,6 +845,143 @@ class TargetPage(ctk.CTkFrame):
                 import webbrowser
                 ctk.CTkButton(c, text=f"Open the {vendor} driver page", width=220,
                               command=lambda u=links[vendor]: webbrowser.open(u)).grid(row=50, column=0, columnspan=3, sticky="w", padx=16, pady=(8, 12))
+
+
+    # ------------------------------------------------------------------ Fortnite's GameUserSettings.ini
+    def _fortnite_path(self) -> Path | None:
+        chosen = self.app.settings.get("fortnite_ini")
+        if chosen and not self.app.demo and Path(chosen).is_file():
+            return Path(chosen)
+        find = self.app.engine.ctx.fortnite_ini if self.app.engine else None
+        return find() if find else None
+
+    def _fortnite_card(self, c: Any, p: Any) -> None:
+        def text(r: int, t: str, color: Any = ("#2A303A", "#C5CCD6"), **kw: Any) -> None:
+            ctk.CTkLabel(c, text=t, text_color=color, justify="left", anchor="w", wraplength=800, **kw).grid(
+                row=r, column=0, columnspan=3, sticky="w", padx=16, pady=1)
+
+        path = self._fortnite_path()
+        busy = self.app.engine is None
+        if path is None:
+            text(1, "Fortnite's settings file wasn't found on this PC. Start Fortnite once (it creates the file), or "
+                    "choose it yourself: it's called GameUserSettings.ini, in "
+                    "%LOCALAPPDATA%\\FortniteGame\\Saved\\Config\\WindowsClient.", AMBER)
+        else:
+            text(1, f"File: {path}", MUTED)
+            values = fortnite.wanted_values(p.preset, p.cap_fps)
+            tweak = fortnite.FortniteSettingsTweak(path, values)
+            try:
+                changes = tweak.preview()
+            except OSError as exc:
+                changes, busy = [], True
+                text(2, f"Couldn't read it: {exc}", RED)
+            if changes:
+                text(2, "FrameBoost would change these (everything else in the file stays as it is):")
+                for i, (name, now, after) in enumerate(changes, start=3):
+                    ctk.CTkLabel(c, text=name, anchor="w").grid(row=i, column=0, sticky="w", padx=(28, 12), pady=1)
+                    ctk.CTkLabel(c, text=f"{now}  →  {after}", anchor="w", font=ctk.CTkFont(weight="bold")).grid(
+                        row=i, column=1, columnspan=2, sticky="w", pady=1)
+            elif not busy:
+                text(2, "✓ Your Fortnite settings already match these.", GREEN)
+            text(40, "Fortnite must be closed. Changes your file only (not Fortnite's program files), so Easy Anti-Cheat "
+                     "isn't involved. Set Anti-Aliasing/DLSS, Nanite and NVIDIA Reflex in the game itself. "
+                     + ("Rendering Mode is switched to Performance (takes effect when Fortnite starts)."
+                        if any(n.startswith("Rendering mode") for n, _, _ in changes) else ""), MUTED)
+        row = ctk.CTkFrame(c, fg_color="transparent")
+        row.grid(row=50, column=0, columnspan=3, sticky="w", padx=16, pady=(10, 4))
+        if path is not None and changes:
+            ctk.CTkButton(row, text="Apply to Fortnite", width=170,
+                          command=lambda: self._fortnite_apply(fortnite.FortniteSettingsTweak(path, values), changes)
+                          ).pack(side="left", padx=(0, 8))
+        if self.app.engine and self.app.engine.ctx.backup.entries_for(fortnite.TWEAK_ID):
+            ctk.CTkButton(row, text="Undo Fortnite changes", width=180, fg_color="transparent", border_width=1,
+                          text_color=("#1B1F27", "#DCE1E8"), command=self._fortnite_undo).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(row, text="Choose file…", width=120, fg_color="transparent", border_width=1,
+                      text_color=("#1B1F27", "#DCE1E8"), command=self._fortnite_choose).pack(side="left")
+        text(60, "Your other PCs: save these settings to a profile file, copy it over (USB stick, cloud drive, Discord), "
+                 "then open FrameBoost there and load it. It's applied the same way: backed up, with Undo.", MUTED)
+        row2 = ctk.CTkFrame(c, fg_color="transparent")
+        row2.grid(row=61, column=0, columnspan=3, sticky="w", padx=16, pady=(6, 14))
+        ctk.CTkButton(row2, text="Save profile for other PCs…", width=210, state="normal" if path else "disabled",
+                      command=lambda: self._fortnite_export(path)).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(row2, text="Load a profile…", width=150, state="normal" if path else "disabled",
+                      command=lambda: self._fortnite_import(path)).pack(side="left")
+
+    def _fortnite_choose(self) -> None:
+        if self.app.demo:
+            return self.app.alert("Demo mode", "Demo mode uses a pretend Fortnite file and never opens real files.")
+        from tkinter import filedialog
+        f = filedialog.askopenfilename(title="Choose Fortnite's GameUserSettings.ini",
+                                       filetypes=[("Fortnite settings", "GameUserSettings.ini"), ("Settings files", "*.ini")])
+        if not f:
+            return
+        if not fortnite.read_values(Path(f).read_bytes()):
+            return self.app.alert("Not a Fortnite settings file", "That file has no Fortnite graphics settings in it. "
+                                  "Pick GameUserSettings.ini from FortniteGame\\Saved\\Config\\WindowsClient.")
+        self.app.settings["fortnite_ini"] = f
+        updater.save_settings(self.app.settings_path, self.app.settings)
+        self.render()
+
+    def _fortnite_apply(self, tweak: Any, changes: list[tuple[str, str, str]], title: str = "Change Fortnite's settings?") -> None:
+        lines = "\n".join(f"• {n}: {a}  →  {b}" for n, a, b in changes)
+        if not self.app.confirm(title, f"{lines}\n\nClose Fortnite first. The current values are saved so "
+                                "you can undo this. A System Restore point is made first if this session hasn't made one.",
+                                ok="Apply"):
+            return
+        eng = self.app.engine
+        eng.add([tweak])
+        ask = lambda msg: self.app.ask_from_worker("No restore point", msg + "\n\nFrameBoost's own backup still lets you "  # noqa: E731
+                                                   "undo this. Continue without a new restore point?")
+        self.app.in_background(lambda: eng.apply({tweak.id: None}, ask), self._fortnite_done)
+
+    def _fortnite_done(self, results: Any) -> None:
+        if isinstance(results, Exception):
+            self.app.alert("Something went wrong", str(results))
+        else:
+            for r in results:
+                self.app.alert("Done" if r.ok else "Not changed", ("✓ " if r.ok else "✗ ") + r.message)
+        self.render()
+
+    def _fortnite_undo(self) -> None:
+        if not self.app.confirm("Undo Fortnite changes?", "This puts back the Fortnite settings FrameBoost changed. "
+                                "Anything you changed in Fortnite since is kept. Close Fortnite first.", ok="Undo"):
+            return
+
+        def done(results: Any) -> None:
+            if isinstance(results, Exception):
+                self.app.alert("Undo failed", str(results))
+            else:
+                self.app.alert("Undo finished", "\n".join(("✓ " if r.ok else "✗ ") + r.message for r in results))
+            self.render()
+        self.app.in_background(lambda: self.app.engine.undo(fortnite.TWEAK_ID), done)
+
+    def _fortnite_export(self, path: Path | None) -> None:
+        from tkinter import filedialog
+        f = filedialog.asksaveasfilename(title="Save Fortnite profile", defaultextension=".json",
+                                         initialfile="FrameBoost-Fortnite-profile.json", filetypes=[("FrameBoost profile", "*.json")])
+        if not f or path is None:
+            return
+        try:
+            n = fortnite.export_profile(path, Path(f))
+        except (OSError, ValueError) as exc:
+            return self.app.alert("Couldn't save the profile", str(exc))
+        self.app.engine.ctx.log.info("EXPORT  Fortnite profile (%d settings) -> %s", n, f)
+        self.app.alert("Profile saved", f"Saved {n} Fortnite settings to\n{f}\n\nOn your other PC: copy this file over, open "
+                       "FrameBoost → Target FPS & tips → Fortnite, and press Load a profile.")
+
+    def _fortnite_import(self, path: Path | None) -> None:
+        from tkinter import filedialog
+        f = filedialog.askopenfilename(title="Load a Fortnite profile", filetypes=[("FrameBoost profile", "*.json")])
+        if not f or path is None:
+            return
+        try:
+            tweak = fortnite.FortniteSettingsTweak(path, fortnite.load_profile(Path(f)))
+            changes = tweak.preview()
+        except (OSError, ValueError) as exc:
+            return self.app.alert("Couldn't load the profile", str(exc))
+        if not changes:
+            return self.app.alert("Nothing to change", "This PC's Fortnite settings already match that profile.")
+        self._fortnite_apply(tweak, changes, title="Apply this profile to Fortnite?")
 
 
 class ComingSoonPage(ctk.CTkFrame):

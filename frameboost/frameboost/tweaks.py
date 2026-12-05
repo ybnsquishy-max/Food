@@ -44,6 +44,7 @@ class TweakContext:
     apply_mouse: "Callable[[int, int, int], bool] | None" = None                     # apply mouse settings live
     startup_folder_files: "Callable[[], list[tuple[str, str]]] | None" = None        # list the Startup folders
     refresh_rates: "Callable[[], tuple[int, int] | None] | None" = None              # read the display's refresh rates
+    fortnite_ini: "Callable[[], Path | None] | None" = None                          # find Fortnite's settings file
 
 
 class Tweak(ABC):
@@ -493,6 +494,8 @@ class TweakEngine:
     def __post_init__(self) -> None:
         for t in self.tweaks:
             t.register_restore(self.ctx.backup, self.ctx)
+        from .fortnite import register_restore as fortnite_restore   # so Undo works after a restart
+        fortnite_restore(self.ctx.backup, self.ctx)
 
     def get(self, tweak_id: str) -> Tweak:
         return next(t for t in self.tweaks + self.extra if t.id == tweak_id)

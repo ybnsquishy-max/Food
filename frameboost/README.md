@@ -6,7 +6,7 @@ A free, open gaming optimizer for Windows 10 and 11 that only does things it can
 - **Everything is reversible.** Before the first change FrameBoost makes a **System Restore point**, and before *each* change it saves the original setting to `%ProgramData%\FrameBoost\backup.json`. Every tweak has its own **Undo** button, plus there's **Undo all**. Undo works after a restart too.
 - **Everything is logged** in plain text: `%ProgramData%\FrameBoost\frameboost.log` (also shown in the app under *Change log*).
 - **No fake claims.** FrameBoost never shows "FPS boosted!". The benchmark (coming next) measures real frame rates with PresentMon, before and after.
-- **Off limits, always:** Windows Defender, Windows Update, CPU security mitigations (Spectre/Meltdown), drivers, services and anything anti-cheat software (Vanguard, Easy Anti-Cheat, BattlEye) watches. FrameBoost never touches game files or game processes' memory.
+- **Off limits, always:** Windows Defender, Windows Update, CPU security mitigations (Spectre/Meltdown), drivers, services and anything anti-cheat software (Vanguard, Easy Anti-Cheat, BattlEye) watches. FrameBoost never touches game program files or game processes' memory (the one game file it edits, on request, is your own Fortnite settings file; see below).
 
 ## Status
 
@@ -22,6 +22,7 @@ A free, open gaming optimizer for Windows 10 and 11 that only does things it can
 | Game launcher (close approved apps, High priority, high-performance GPU per game, reopen everything after) | ✅ |
 | Scan: refresh rate set below what the screen supports, RAM below its rated speed (XMP/EXPO), single-channel RAM, two-GPU laptops | ✅ |
 | Benchmark with PresentMon (average FPS, 1% lows, frame-time graph, history) | Next |
+| Fortnite: write the Target FPS settings into Fortnite's settings file (backed up, with Undo), and save/load a profile for your other PCs | ✅ |
 | Target FPS & tips: pick a game and an FPS target; get in-game settings matched to your graphics card, how to cap FPS, next steps and driver settings (NVIDIA/AMD/Intel) | ✅ |
 
 ## Download
@@ -92,7 +93,21 @@ The Tweaks page lists everything that starts with Windows (the Run registry keys
 
 Pick CS2, VALORANT, Fortnite, Apex Legends or Overwatch 2 and a target (it defaults to your screen's refresh rate). FrameBoost shows the in-game settings to use (speed-first or balanced, depending on the target and how strong your graphics card is), how to cap FPS in that game (just under your refresh rate, for G-SYNC/FreeSync), what to try next if you're still short, and the matching NVIDIA, AMD or Intel driver settings.
 
-It only recommends: it doesn't edit game files, and it never predicts an FPS number. Measure the result with the Benchmark.
+For the other games it only recommends. It never predicts an FPS number; measure the result with the Benchmark.
+
+### Fortnite: apply the settings for you
+
+On the Fortnite tips, **Apply to Fortnite** writes the settings into `%LOCALAPPDATA%\FortniteGame\Saved\Config\WindowsClient\GameUserSettings.ini` (or a file you pick with **Choose file…**). It shows every change (*now → after*) and asks first.
+
+- That's your own settings file, the same one Fortnite's Settings menu saves. FrameBoost doesn't touch Fortnite's program files, so Easy Anti-Cheat isn't involved.
+- Fortnite must be closed (it rewrites the file when it exits). FrameBoost checks.
+- Only settings already in the file are changed; nothing is added, and everything else (resolution, keybinds, other sections) stays exactly as it was.
+- Changed: view distance (kept at Far), shadows, global illumination, reflections, anti-aliasing, post processing, effects, foliage, shading, textures, V-Sync, motion blur, frame rate limit, and, for speed-first settings, Rendering Mode → Performance (`PreferredRHI=dx11`, `PreferredFeatureLevel=es31`, only if both lines are in your file). DLSS, Nanite and NVIDIA Reflex stay in-game choices.
+- The original value of each changed setting goes into `backup.json`. **Undo Fortnite changes** (or Undo all) puts back just those, so anything you changed in Fortnite since is kept.
+
+**Same settings on your other PCs:** **Save profile for other PCs…** writes a small `FrameBoost-Fortnite-profile.json` with those settings. Copy it to the other PC (USB stick, cloud drive, Discord), open FrameBoost there, and press **Load a profile…**. It's applied the same way: preview, Fortnite closed check, backup, Undo.
+
+FrameBoost itself keeps itself up to date on every PC through auto-update (below), as long as that PC has build 8 or newer.
 
 ## Auto-update
 
@@ -114,7 +129,11 @@ Windows only allows **one restore point every 24 hours**, and System Restore mus
 | `frameboost/system.py` | The only code that touches the registry or runs commands (with in-memory stand-ins for tests) |
 | `frameboost/elevation.py` | Admin rights / UAC |
 | `frameboost/demo.py` | The pretend PC used by `--demo` and the tests |
-| `frameboost/launcher.py`, `benchmark.py` | Coming next |
+| `frameboost/launcher.py` | Game launcher |
+| `frameboost/startup.py` | Startup apps |
+| `frameboost/tips.py` | Target FPS plans and driver tips |
+| `frameboost/fortnite.py` | Fortnite settings file and profiles |
+| `frameboost/updater.py` | Auto-update |
 
 ## Tests
 

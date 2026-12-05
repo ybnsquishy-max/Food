@@ -199,6 +199,7 @@ class Plan:
     still_short: list[str]
     driver: list[str]
     warnings: list[str]
+    cap_fps: int = 0                  # the number to cap at
 
 
 def choose_preset(target: int, tier: int) -> tuple[str, str]:
@@ -247,4 +248,4 @@ def make_plan(game_key: str, target: int, gpu_name: str = "", refresh_hz: int | 
                   f"AMD Software → Gaming → (your game): Radeon Anti-Lag On; to cap at the driver, Frame Rate Target Control → {cap_fps}."]
     if info.vendor == "Intel":
         driver = ["Keep the driver current with Intel Graphics Software / Intel Arc Control (intel.com/arc-drivers)."]
-    return Plan(g, target, preset, reason, settings, g.cap.format(fps=cap_fps), g.still_short, driver, warnings)
+    return Plan(g, target, preset, reason, settings, g.cap.format(fps=cap_fps), g.still_short, driver, warnings, cap_fps)

@@ -53,6 +53,11 @@ def main(argv: list[str] | None = None) -> int:
         cleaner = demo_clean_targets()           # demo mode never deletes real files
         mouse = None                             # ...or changes the real mouse settings
         folders, rates = (lambda: [("HKCU", "Steam.lnk")]), (lambda: (60, 144))
+        from frameboost.fortnite import SAMPLE_INI
+        demo_ini = data / "demo-fortnite" / "GameUserSettings.ini"   # a pretend Fortnite settings file
+        demo_ini.parent.mkdir()
+        demo_ini.write_text(SAMPLE_INI, encoding="utf-8")
+        fortnite_ini = lambda: demo_ini                                # noqa: E731
     else:
         from frameboost.system import WindowsRegistry
         data = data_dir()
@@ -63,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
         from frameboost.startup import real_startup_folder_files
         from frameboost.system import display_refresh_rates
         folders, rates = real_startup_folder_files, display_refresh_rates
+        from frameboost.fortnite import default_path as fortnite_ini
 
     log_path = data / "frameboost.log"
     log = setup_logging(log_path)
@@ -71,7 +77,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         backup = BackupStore(data / "backup.json", registry, log)
         engine = TweakEngine(TweakContext(registry, runner, backup, log, clean_targets=cleaner, apply_mouse=mouse,
-                                          startup_folder_files=folders, refresh_rates=rates))
+                                          startup_folder_files=folders, refresh_rates=rates,
+                                          fortnite_ini=fortnite_ini))
     except BackupError as exc:
         log.error("BACKUP FILE PROBLEM  %s", exc)
         error = str(exc)
@@ -156,6 +163,7 @@ def self_test(apply_undo: bool, demo: bool) -> int:
                 problems.append(f"backup not empty after undo: {engine.ctx.backup.entries}")
         # leave the test machine as we found it
         registry.write("HKCU", game_bar, "AutoGameModeEnabled", orig_game_mode) if orig_game_mode else registry.delete("HKCU", game_bar, "AutoGameModeEnabled")
+        problems += _self_test_fortnite(engine, data)
         if not demo:
             problems += _self_test_startup_and_launcher(registry, runner, engine, data, log)
         print("LOG:\n" + (data / "frameboost.log").read_text(encoding="utf-8"))
@@ -171,6 +179,31 @@ def self_test(apply_undo: bool, demo: bool) -> int:
     for p_ in problems:
         print("PROBLEM:", p_)
     return 0 if not problems else 1
+
+
+def _self_test_fortnite(engine, data: Path) -> list[str]:
+    """Apply settings to a sample Fortnite file (UTF-16, CRLF, like Windows), undo, check it's byte-for-byte back.
+    The real Fortnite file, if this PC has one, is only read."""
+    from frameboost import fortnite
+    problems: list[str] = []
+    real = fortnite.default_path()
+    print("FORTNITE real settings file:", real, fortnite.read_values(real.read_bytes()) if real else "")
+    ini = data / "GameUserSettings.ini"
+    ini.write_bytes(fortnite.SAMPLE_INI.replace("\n", "\r\n").encode("utf-16"))
+    original = ini.read_bytes()
+    t = fortnite.FortniteSettingsTweak(ini, fortnite.wanted_values("competitive", 141))
+    engine.add([t])
+    for r in engine.apply({t.id: None}, lambda msg: True):
+        print(f"FORTNITE apply: ok={r.ok} {r.message}")
+        if not r.ok:
+            problems.append(f"fortnite apply: {r.message}")
+    if fortnite.read_values(ini.read_bytes()).get("FrameRateLimit") != "141.000000":
+        problems.append("fortnite: frame rate limit not written")
+    for r in engine.undo(t.id):
+        print(f"FORTNITE undo: ok={r.ok} {r.message}")
+    if ini.read_bytes() != original:
+        problems.append("fortnite: file not restored byte-for-byte")
+    return problems
 
 
 def _self_test_startup_and_launcher(registry, runner, engine, data: Path, log) -> list[str]:
