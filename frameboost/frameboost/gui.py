@@ -753,6 +753,7 @@ class TargetPage(ctk.CTkFrame):
         self.game = ctk.StringVar(value=names[0])
         targets = sorted({60, 120, 144, 165, 240, 360} | ({self.hz} if self.hz else set()))
         default = self.hz if self.hz and self.hz >= 60 else 144
+        targets.append(tips.UNLIMITED)                   # no limit: the highest there is
         self.target = ctk.StringVar(value=self._label(default))
         ctk.CTkLabel(bar, text="Game").pack(side="left", padx=(0, 8))
         ctk.CTkOptionMenu(bar, values=names, variable=self.game, width=190, command=lambda _: self.render()).pack(side="left")
@@ -765,6 +766,8 @@ class TargetPage(ctk.CTkFrame):
         self.render()
 
     def _label(self, fps: int) -> str:
+        if fps == tips.UNLIMITED:
+            return "Unlimited (max FPS)"
         return f"{fps} FPS" + ("  (your screen)" if fps == self.hz else "")
 
     def _screen_hz(self) -> int | None:
@@ -789,7 +792,8 @@ class TargetPage(ctk.CTkFrame):
         for w in self.body.winfo_children():
             w.destroy()
         g = next(x for x in tips.GAMES if x.name == self.game.get())
-        target = int(self.target.get().split()[0])
+        first = self.target.get().split()[0]
+        target = int(first) if first.isdigit() else tips.UNLIMITED
         gpu, threads = self._gpu()
         p = tips.make_plan(g.key, target, gpu, self.hz, threads if isinstance(threads, int) else None)
         row = 0
@@ -820,17 +824,23 @@ class TargetPage(ctk.CTkFrame):
         para(c, 1, f"{p.reason}  Where: {g.where}.", MUTED)
         for i, (name, value, note) in enumerate(p.settings, start=2):
             ctk.CTkLabel(c, text=name, anchor="w").grid(row=i, column=0, sticky="w", padx=(16, 12), pady=2)
-            ctk.CTkLabel(c, text=value, anchor="w", font=ctk.CTkFont(weight="bold")).grid(row=i, column=1, sticky="w", pady=2)
+            ctk.CTkLabel(c, text=value, anchor="w", justify="left", wraplength=230,
+                         font=ctk.CTkFont(weight="bold")).grid(row=i, column=1, sticky="w", pady=2)
             if note:
                 ctk.CTkLabel(c, text=note, anchor="w", text_color=MUTED, wraplength=360, justify="left").grid(row=i, column=2, sticky="w", padx=(8, 16))
         ctk.CTkFrame(c, height=8, fg_color="transparent").grid(row=99, column=0)
         if g.key == "fortnite":
             self._fortnite_card(block("Apply to Fortnite's settings file"), p)
-        c = block(f"Lock your FPS at {p.cap.split()[-1] if p.cap.split()[-1].isdigit() else target}")
-        para(c, 1, p.cap)
-        para(c, 2, "A steady cap feels smoother than FPS that jumps around, and your graphics card runs cooler.", MUTED)
+        if target == tips.UNLIMITED:
+            c = block("Turn the FPS limit off")
+            para(c, 1, p.cap)
+            para(c, 2, "If FPS jumps around a lot, a cap just under your screen's refresh rate usually feels smoother.", MUTED)
+        else:
+            c = block(f"Lock your FPS at {p.cap_fps or target}")
+            para(c, 1, p.cap)
+            para(c, 2, "A steady cap feels smoother than FPS that jumps around, and your graphics card runs cooler.", MUTED)
         ctk.CTkFrame(c, height=8, fg_color="transparent").grid(row=99, column=0)
-        c = block(f"Still short of {target} FPS? Try these, in order")
+        c = block(f"Still short of {target} FPS? Try these, in order" if target else "Want even more FPS? Try these, in order")
         for i, step in enumerate(p.still_short, start=1):
             para(c, i, step, bullet=f"{i}.")
         ctk.CTkFrame(c, height=8, fg_color="transparent").grid(row=99, column=0)

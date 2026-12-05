@@ -91,7 +91,7 @@ The Tweaks page lists everything that starts with Windows (the Run registry keys
 
 ## Target FPS & tips
 
-Pick CS2, VALORANT, Fortnite, Apex Legends or Overwatch 2 and a target (it defaults to your screen's refresh rate). FrameBoost shows the in-game settings to use (speed-first or balanced, depending on the target and how strong your graphics card is), how to cap FPS in that game (just under your refresh rate, for G-SYNC/FreeSync), what to try next if you're still short, and the matching NVIDIA, AMD or Intel driver settings.
+Pick CS2, VALORANT, Fortnite, Apex Legends or Overwatch 2 and a target (it defaults to your screen's refresh rate), or **Unlimited** to switch every FPS limit off. FrameBoost shows the in-game settings to use (speed-first or balanced, depending on the target and how strong your graphics card is), how to cap FPS in that game (just under your refresh rate, for G-SYNC/FreeSync), what to try next if you're still short, and the matching NVIDIA, AMD or Intel driver settings.
 
 For the other games it only recommends. It never predicts an FPS number; measure the result with the Benchmark.
 

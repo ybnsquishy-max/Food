@@ -202,7 +202,19 @@ class Plan:
     cap_fps: int = 0                  # the number to cap at
 
 
+UNLIMITED = 0          # target 0 = no FPS limit: as fast as the PC can go
+
+# How to switch the FPS limit off in each game (and the game's own ceiling, where it has one).
+UNCAP = {"cs2": "Open the console (enable it under Settings → Game → Enable Developer Console) and type  fps_max 0",
+         "valorant": "Settings → Video → General → Limit FPS Always: Off",
+         "fortnite": "Settings → Display → Frame Rate Limit: Unlimited",
+         "apex": "Remove any +fps_max launch option (Apex has its own limit of about 300 FPS that can't be raised)",
+         "overwatch": "Options → Video → Frame Rate: Custom, Frame Rate Cap: 600 (the highest Overwatch 2 allows)"}
+
+
 def choose_preset(target: int, tier: int) -> tuple[str, str]:
+    if target == UNLIMITED:
+        return "competitive", "No FPS limit: every setting is tuned for speed, so your PC runs the game as fast as it can."
     if target >= 240:
         return "competitive", f"{target} FPS is a very high target, so every setting is tuned for speed."
     if target >= 144:
@@ -222,6 +234,11 @@ def make_plan(game_key: str, target: int, gpu_name: str = "", refresh_hz: int | 
     settings = [(s.name, s.competitive if preset == "competitive" else s.balanced, s.note) for s in g.settings]
     cap_fps = target
     warnings: list[str] = []
+    if target == UNLIMITED:
+        warnings.append("Unlimited is the highest setting there is. Even top PCs reach hundreds of FPS, not thousands, and "
+                        + (f"your screen shows at most {refresh_hz} frames a second. " if refresh_hz else "screens show 60–540 frames a second. ")
+                        + "Extra frames still cut input lag a little, but your graphics card runs at 100%: hotter, louder, "
+                        "and FPS jumps around more. Keep NVIDIA Reflex on.")
     if refresh_hz and target > refresh_hz:
         warnings.append(f"Your screen shows at most {refresh_hz} frames a second. More FPS than that still lowers input lag a "
                         "little, but you won't see the extra frames.")
@@ -235,17 +252,20 @@ def make_plan(game_key: str, target: int, gpu_name: str = "", refresh_hz: int | 
     if gpu_name:
         warnings.insert(0, f"Your {gpu_name} is a {info.label}.")
     driver = []
+    driver_cap = (f"Prefer a driver-level cap? NVIDIA Control Panel → Manage 3D settings → Max Frame Rate → {cap_fps}. "
+                  "Use either this or the in-game cap, not both." if cap_fps else
+                  "NVIDIA Control Panel → Manage 3D settings → Max Frame Rate → Off, and Vertical sync → Off, so nothing limits FPS.")
     if info.vendor in ("NVIDIA", "Unknown"):
         driver = ["Keep the driver current with the NVIDIA App (nvidia.com/en-us/software/nvidia-app/) or nvidia.com/drivers.",
                   "NVIDIA Control Panel → Manage 3D settings → Program Settings → (your game): Power management mode → "
                   "Prefer maximum performance.",
-                  f"Prefer a driver-level cap? NVIDIA Control Panel → Manage 3D settings → Max Frame Rate → {cap_fps}. "
-                  "Use either this or the in-game cap, not both.",
+                  driver_cap,
                   "If a game has no Reflex option: Low Latency Mode → On.",
                   "Shader Cache Size → Driver Default (or 10 GB), so games stutter less after updates."]
     if info.vendor == "AMD":
         driver = ["Keep the driver current with AMD Software: Adrenalin Edition (amd.com/support).",
-                  f"AMD Software → Gaming → (your game): Radeon Anti-Lag On; to cap at the driver, Frame Rate Target Control → {cap_fps}."]
+                  "AMD Software → Gaming → (your game): Radeon Anti-Lag On; " + (f"to cap at the driver, Frame Rate Target Control → {cap_fps}."
+                  if cap_fps else "Frame Rate Target Control and Radeon Chill → Off, so nothing limits FPS.")]
     if info.vendor == "Intel":
         driver = ["Keep the driver current with Intel Graphics Software / Intel Arc Control (intel.com/arc-drivers)."]
-    return Plan(g, target, preset, reason, settings, g.cap.format(fps=cap_fps), g.still_short, driver, warnings, cap_fps)
+    return Plan(g, target, preset, reason, settings, (UNCAP[g.key] if target == UNLIMITED else g.cap.format(fps=cap_fps)), g.still_short, driver, warnings, cap_fps)

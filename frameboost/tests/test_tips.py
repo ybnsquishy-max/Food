@@ -57,3 +57,18 @@ def test_every_game_has_cap_and_reflex_and_next_steps():
 def test_amd_card_gets_amd_driver_advice():
     p = make_plan("apex", 144, "AMD Radeon RX 6600")
     assert "AMD Software" in " ".join(p.driver) and "NVIDIA Control Panel" not in " ".join(p.driver)
+
+
+def test_unlimited_target_turns_every_limit_off():
+    from frameboost.tips import UNLIMITED, make_plan
+    for key in ("cs2", "valorant", "fortnite", "apex", "overwatch"):
+        p = make_plan(key, UNLIMITED, "NVIDIA GeForce RTX 3060", 144, 12)
+        assert p.preset == "competitive" and p.cap_fps == 0
+        assert "{fps}" not in p.cap and "0" in p.cap or "Off" in p.cap or "Unlimited" in p.cap or "600" in p.cap
+        assert any("Unlimited is the highest" in w for w in p.warnings)
+        assert any("Max Frame Rate → Off" in d for d in p.driver)
+
+
+def test_unlimited_writes_no_limit_to_fortnite():
+    from frameboost.fortnite import wanted_values
+    assert wanted_values("competitive", 0)["FrameRateLimit"] == "0.000000"
