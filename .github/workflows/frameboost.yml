@@ -44,7 +44,7 @@ jobs:
           Get-Content frameboost\_build.py
 
       - name: Build FrameBoost.exe
-        run: pyinstaller --noconfirm --clean --onefile --windowed --uac-admin --name FrameBoost --collect-data customtkinter FrameBoost.py
+        run: pyinstaller --noconfirm --clean --onefile --windowed --uac-admin --name FrameBoost --collect-data customtkinter --collect-data certifi FrameBoost.py
 
       - name: Check the .exe opens (demo mode, 15 seconds)
         run: |
@@ -53,6 +53,14 @@ jobs:
           if ($p.HasExited) { throw "FrameBoost.exe exited early with code $($p.ExitCode)" }
           Stop-Process -Id $p.Id -Force
           "FrameBoost.exe started and stayed open."
+
+      - name: Check the .exe can reach GitHub for updates (secure connection inside the packaged app)
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "update-check.txt"
+          $p = Start-Process -FilePath dist\FrameBoost.exe -ArgumentList "--check-update-to `"$out`"" -PassThru -Wait
+          $result = Get-Content $out -Raw
+          $result
+          if (-not $result.StartsWith("OK")) { throw "The packaged FrameBoost.exe couldn't check for updates: $result" }
 
       - name: Checksum and version.json (what the app's updater reads)
         run: |

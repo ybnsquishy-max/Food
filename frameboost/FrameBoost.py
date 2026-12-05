@@ -27,7 +27,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--apply-undo", action="store_true",
                     help="with --self-test: really apply every tweak, undo them all, and check everything is back "
                          "(for throwaway test machines)")
+    ap.add_argument("--check-update-to", metavar="FILE", help=argparse.SUPPRESS)   # used by the build to test the .exe
     args = ap.parse_args(argv)
+    if args.check_update_to:
+        return _check_update_to(Path(args.check_update_to))
     if args.self_test:
         return self_test(args.apply_undo, demo=args.demo or not IS_WINDOWS)
     demo = args.demo or not IS_WINDOWS
@@ -157,6 +160,13 @@ def self_test(apply_undo: bool, demo: bool) -> int:
             problems += _self_test_startup_and_launcher(registry, runner, engine, data, log)
         print("LOG:\n" + (data / "frameboost.log").read_text(encoding="utf-8"))
 
+    if not demo:
+        from frameboost import updater
+        try:
+            info = updater.check(current_build=0)
+            print("UPDATE CHECK ok:", info.label if info else None)
+        except Exception as exc:
+            problems.append(f"update check: {exc}")
     print("SELF-TEST", "PASSED" if not problems else "FAILED")
     for p_ in problems:
         print("PROBLEM:", p_)
@@ -229,6 +239,18 @@ def _self_test_startup_and_launcher(registry, runner, engine, data: Path, log) -
                 p.kill()
         subprocess.run(["taskkill", "/IM", "FbBackgroundApp.exe", "/F"], capture_output=True)   # the reopened copy
     return problems
+
+
+def _check_update_to(path: Path) -> int:
+    """Run the real update check and write the outcome to a file (the windowed .exe has no console)."""
+    from frameboost import updater
+    try:
+        info = updater.check(current_build=0)
+        path.write_text(f"OK: latest is {info.label if info else 'unknown'}", encoding="utf-8")
+        return 0
+    except Exception as exc:
+        path.write_text(f"FAILED: {exc}", encoding="utf-8")
+        return 1
 
 
 def _fatal(message: str) -> None:

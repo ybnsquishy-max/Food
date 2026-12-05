@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import ssl
 import subprocess
 import sys
 import urllib.request
@@ -59,9 +60,22 @@ def current_label() -> str:
     return f"{__version__} (build {BUILD})" if BUILD else f"{__version__} (from source)"
 
 
+def tls_context() -> ssl.SSLContext:
+    """Certificates are always checked. Trust Windows' own list (needed behind some company networks) plus the
+    standard list bundled with FrameBoost (certifi): Windows only downloads some root certificates when a
+    browser first needs them, so on many PCs its list alone can't verify GitHub's download server."""
+    ctx = ssl.create_default_context()
+    try:
+        import certifi
+        ctx.load_verify_locations(certifi.where())
+    except Exception:          # certifi missing: Windows' list still works on most PCs
+        pass
+    return ctx
+
+
 def _fetch(url: str, timeout: float = 10) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as r:      # follows GitHub's redirect to its download server
+    with urllib.request.urlopen(req, timeout=timeout, context=tls_context()) as r:   # follows GitHub's redirect
         return r.read()
 
 
