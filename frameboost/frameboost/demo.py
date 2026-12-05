@@ -16,7 +16,7 @@ from .tweaks import BALANCED, HIGH_PERFORMANCE, POWER_SAVER, ULTIMATE_PERFORMANC
 DEMO_SCAN = {
     "os": {"caption": "Microsoft Windows 11 Home", "version": "10.0.26100", "build": 26100, "display_version": "24H2", "ubr": 2605},
     "cpu": {"name": "AMD Ryzen 5 5600X 6-Core Processor", "cores": 6, "threads": 12, "max_mhz": 3701},
-    "ram": {"total_gb": 15.9, "speed_mhz": 2133, "sticks": 2},
+    "ram": {"total_gb": 15.9, "speed_mhz": 2133, "sticks": 2, "type": 26},
     "gpus": [{"name": "NVIDIA GeForce RTX 3060", "driver_version": "32.0.15.6094", "driver_date": "2026-10-15",
               "refresh_hz": 144, "resolution": "1920x1080"}],
     "disks": [{"name": "Samsung SSD 970 EVO Plus 1TB", "media": "SSD", "bus": "NVMe", "size_gb": 932, "system": True},
@@ -38,18 +38,74 @@ class FakeWindows:
     calls: list[list[str]] = field(default_factory=list)
     fail: set[str] = field(default_factory=set)   # e.g. {"setactive"}
     _dup: int = 0
+    # pretend running apps: name -> (path, MB). Games start when "launched" and quit after `game_runs_for` checks.
+    processes: dict[str, tuple[str, int]] = field(default_factory=lambda: {
+        "Discord": (r"C:\Users\Alex\AppData\Local\Discord\app-1.0.9187\Discord.exe", 410),
+        "chrome": (r"C:\Program Files\Google\Chrome\Application\chrome.exe", 1830),
+        "Spotify": (r"C:\Users\Alex\AppData\Roaming\Spotify\Spotify.exe", 290),
+        "OneDrive": (r"C:\Program Files\Microsoft OneDrive\OneDrive.exe", 120),
+        "steam": (r"C:\Program Files (x86)\Steam\steam.exe", 230),
+        "vgtray": (r"C:\Program Files\Riot Vanguard\vgtray.exe", 15),
+        "MsMpEng": (r"C:\ProgramData\Microsoft\Windows Defender\Platform\MsMpEng.exe", 180)})
+    games: set[str] = field(default_factory=lambda: {"cs2", "valorant", "fortniteclient-win64-shipping"})
+    game_runs_for: int = 3
+    tray_apps: set[str] = field(default_factory=lambda: {"discord", "onedrive"})   # ignore "please close"
+    deny_priority: set[str] = field(default_factory=set)
+    launched: list[str] = field(default_factory=list)
+    priority_set: list[str] = field(default_factory=list)
+    _game_left: dict[str, int] = field(default_factory=dict)
 
     def run(self, args: list[str], timeout: float = 60) -> CommandResult:
         self.calls.append(args)
         if args[0] == "powercfg":
             return self._powercfg(args[1].lower(), args[2:])
+        if args[0] == "explorer.exe":
+            return self._explorer(args[1])
         if args[0].startswith("powershell"):
             script = args[-1]
+            for marker in ("#FB_PROCS", "#FB_CLOSE", "#FB_RUNNING", "#FB_PRIORITY"):
+                if marker in script:
+                    return self._process_cmd(marker, script)
             if "Checkpoint-Computer" in script:
                 return self._restore_point()
             if "Win32_OperatingSystem" in script:
                 return CommandResult(0, json.dumps(self.scan))
         return CommandResult(1, "", f"unknown command {args[0]}")
+
+    def _explorer(self, path: str) -> CommandResult:
+        self.launched.append(path)
+        name = Path(path.replace("\\", "/")).stem
+        if name.lower() in self.games:
+            self._game_left[name.lower()] = self.game_runs_for
+        self.processes[name] = (path, 100)
+        return CommandResult(1, "")                    # explorer.exe really does return 1 even when it worked
+
+    def _process_cmd(self, marker: str, script: str) -> CommandResult:
+        name = script.split(marker, 1)[1].split("\n", 1)[0].strip()
+        key = next((k for k in self.processes if k.lower() == name.lower()), None)
+        if marker == "#FB_PROCS":
+            return CommandResult(0, json.dumps([{"name": n, "path": p, "mb": mb} for n, (p, mb) in self.processes.items()]))
+        if marker == "#FB_CLOSE":
+            if not key:
+                return CommandResult(0, "[]")
+            del self.processes[key]
+            return CommandResult(0, json.dumps([{"pid": 1234, "forced": key.lower() in self.tray_apps}]))
+        if marker == "#FB_RUNNING":
+            if key and key.lower() in self._game_left:
+                self._game_left[key.lower()] -= 1
+                if self._game_left[key.lower()] < 0:          # the player quit
+                    del self.processes[key]
+                    del self._game_left[key.lower()]
+                    return CommandResult(0, "0")
+            return CommandResult(0, "1" if key else "0")
+        if marker == "#FB_PRIORITY":
+            if not key:
+                return CommandResult(0, "")
+            if key.lower() in self.deny_priority:
+                return CommandResult(0, "denied: Access is denied")
+            self.priority_set.append(key)
+            return CommandResult(0, "ok")
+        return CommandResult(1, "", "?")
 
     def _line(self, guid: str) -> str:
         return f"Power Scheme GUID: {guid}  ({self.schemes[guid]}){' *' if guid == self.active else ''}"
@@ -98,6 +154,14 @@ def demo_registry() -> MemoryRegistry:
         ("HKCU", r"Control Panel\Mouse", "MouseThreshold1"): RegValue("6", "REG_SZ"),
         ("HKCU", r"Control Panel\Mouse", "MouseThreshold2"): RegValue("10", "REG_SZ"),
         ("HKCU", r"Control Panel\Desktop", "UserPreferencesMask"): RegValue(bytes.fromhex("9e1e078012000000"), "REG_BINARY"),
+        # startup apps
+        ("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Run", "Discord"): RegValue(r'"C:\Users\Alex\AppData\Local\Discord\Update.exe" --processStart Discord.exe', "REG_SZ"),
+        ("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Run", "Spotify"): RegValue(r'"C:\Users\Alex\AppData\Roaming\Spotify\Spotify.exe" /minimized', "REG_SZ"),
+        ("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Run", "OneDrive"): RegValue(r'"C:\Program Files\Microsoft OneDrive\OneDrive.exe" /background', "REG_SZ"),
+        ("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Run", "EpicGamesLauncher"): RegValue(r'"C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win32\EpicGamesLauncher.exe" -silent', "REG_SZ"),
+        ("HKLM", r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", "SecurityHealth"): RegValue(r"%windir%\system32\SecurityHealthSystray.exe", "REG_EXPAND_SZ"),
+        ("HKLM", r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", "RtkAudUService"): RegValue(r'"C:\Windows\System32\DriverStore\FileRepository\realtek\RtkAudUService64.exe" -background', "REG_SZ"),
+        ("HKLM", r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run", "Riot Vanguard"): RegValue(r'"C:\Program Files\Riot Vanguard\vgtray.exe"', "REG_SZ"),
     })
 
 

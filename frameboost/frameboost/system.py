@@ -51,6 +51,7 @@ class Registry(Protocol):
     def delete(self, hive: str, path: str, name: str) -> None: ...
     def key_exists(self, hive: str, path: str) -> bool: ...
     def delete_key_if_empty(self, hive: str, path: str) -> bool: ...
+    def list_values(self, hive: str, path: str) -> dict[str, RegValue]: ...
 
 
 class WindowsRegistry:
@@ -112,6 +113,26 @@ class WindowsRegistry:
             return False
 
 
+def _win_values(self: "WindowsRegistry", hive: str, path: str) -> dict[str, RegValue]:
+    out: dict[str, RegValue] = {}
+    try:
+        with self._open(hive, path, self._w.KEY_READ) as k:
+            i = 0
+            while True:
+                try:
+                    name, value, t = self._w.EnumValue(k, i)
+                except OSError:
+                    break
+                out[name] = RegValue(value, REG_TYPE_NAMES.get(t, str(t)))
+                i += 1
+    except FileNotFoundError:
+        pass
+    return out
+
+
+WindowsRegistry.list_values = _win_values  # type: ignore[attr-defined]
+
+
 class MemoryRegistry:
     """An in-memory registry for tests and the demo mode."""
 
@@ -148,6 +169,9 @@ class MemoryRegistry:
 
     def key_exists(self, hive: str, path: str) -> bool:
         return any((h, p.lower()) == (hive, path.lower()) for h, p in self.keys)
+
+    def list_values(self, hive: str, path: str) -> dict[str, RegValue]:
+        return {n: v for (h, p, n), v in self.values.items() if (h, p.lower()) == (hive, path.lower())}
 
     def delete_key_if_empty(self, hive: str, path: str) -> bool:
         if any((h, p.lower()) == (hive, path.lower()) for h, p, _ in self.values):
@@ -226,3 +250,36 @@ def windows_build(registry: "Registry") -> int | None:
         return int(v.value) if v else None
     except (TypeError, ValueError):
         return None
+
+
+def display_refresh_rates() -> tuple[int, int] | None:
+    """(current Hz, highest Hz available at the current resolution) for the main display. Windows only."""
+    if not IS_WINDOWS:
+        return None
+    import ctypes
+    from ctypes import wintypes as w
+
+    class DEVMODEW(ctypes.Structure):
+        _fields_ = [("dmDeviceName", ctypes.c_wchar * 32), ("dmSpecVersion", w.WORD), ("dmDriverVersion", w.WORD),
+                    ("dmSize", w.WORD), ("dmDriverExtra", w.WORD), ("dmFields", w.DWORD), ("dmPositionX", w.LONG),
+                    ("dmPositionY", w.LONG), ("dmDisplayOrientation", w.DWORD), ("dmDisplayFixedOutput", w.DWORD),
+                    ("dmColor", ctypes.c_short), ("dmDuplex", ctypes.c_short), ("dmYResolution", ctypes.c_short),
+                    ("dmTTOption", ctypes.c_short), ("dmCollate", ctypes.c_short), ("dmFormName", ctypes.c_wchar * 32),
+                    ("dmLogPixels", w.WORD), ("dmBitsPerPel", w.DWORD), ("dmPelsWidth", w.DWORD), ("dmPelsHeight", w.DWORD),
+                    ("dmDisplayFlags", w.DWORD), ("dmDisplayFrequency", w.DWORD), ("dmICMMethod", w.DWORD),
+                    ("dmICMIntent", w.DWORD), ("dmMediaType", w.DWORD), ("dmDitherType", w.DWORD), ("dmReserved1", w.DWORD),
+                    ("dmReserved2", w.DWORD), ("dmPanningWidth", w.DWORD), ("dmPanningHeight", w.DWORD)]
+
+    enum = ctypes.windll.user32.EnumDisplaySettingsW
+    cur = DEVMODEW(); cur.dmSize = ctypes.sizeof(DEVMODEW)
+    if not enum(None, -1, ctypes.byref(cur)):                       # ENUM_CURRENT_SETTINGS
+        return None
+    best, i = cur.dmDisplayFrequency, 0
+    while True:
+        dm = DEVMODEW(); dm.dmSize = ctypes.sizeof(DEVMODEW)
+        if not enum(None, i, ctypes.byref(dm)):
+            break
+        if (dm.dmPelsWidth, dm.dmPelsHeight) == (cur.dmPelsWidth, cur.dmPelsHeight):
+            best = max(best, dm.dmDisplayFrequency)
+        i += 1
+    return int(cur.dmDisplayFrequency), int(best)

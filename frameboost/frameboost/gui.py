@@ -13,7 +13,9 @@ import customtkinter as ctk
 
 from . import APP_NAME, __version__, updater
 from .backup import BackupError
+from . import launcher as gl
 from .scan import ScanResult, run_scan
+from .startup import StartupAppTweak, startup_tweaks
 from .tweaks import Tweak, TweakEngine
 
 ACCENT = "#3B8ED0"
@@ -118,10 +120,13 @@ class App(ctk.CTk):
         for p in self.pages.values():
             p.grid_forget()
         stale_scan = key == "scan" and self.scan is None          # something changed since the last scan
-        if key not in self.pages or key in ("tweaks", "log") or stale_scan:
+        if key == "launcher" and key in self.pages and self.pages[key].busy:
+            pass                                                  # keep a running session's page
+        elif key not in self.pages or key in ("tweaks", "log", "launcher") or stale_scan:
             if key in self.pages:
                 self.pages[key].destroy()
-            self.pages[key] = {"scan": ScanPage, "tweaks": TweaksPage, "log": LogPage}.get(key, ComingSoonPage)(self.content, self, key)
+            self.pages[key] = {"scan": ScanPage, "tweaks": TweaksPage, "log": LogPage,
+                               "launcher": LauncherPage}.get(key, ComingSoonPage)(self.content, self, key)
         self.pages[key].grid(row=0, column=0, sticky="nsew")
 
     # ------------------------------------------------------------------ updates
@@ -168,6 +173,16 @@ class App(ctk.CTk):
                 self.destroy()                        # the new version is starting
         self.in_background(work, done)
 
+    def describe(self, tweak_id: str) -> str:
+        try:
+            return self.engine.get(tweak_id).name
+        except StopIteration:
+            if tweak_id.startswith("startup:"):
+                return f"Startup app: {tweak_id.split(':', 3)[3]}"
+            if tweak_id.startswith("gpu_pref:"):
+                return f"High-performance GPU for {tweak_id.split(':', 1)[1]}"
+            return tweak_id
+
     # ------------------------------------------------------------------ actions
     def undo_all(self) -> None:
         if self.engine is None:
@@ -175,7 +190,7 @@ class App(ctk.CTk):
         ids = self.engine.ctx.backup.tweak_ids()
         if not ids:
             return self.alert("Nothing to undo", "FrameBoost hasn't changed anything on this PC (or it's all been undone already).")
-        names = [self.engine.get(i).name if any(t.id == i for t in self.engine.tweaks) else i for i in ids]
+        names = [self.describe(i) for i in ids]
         if not self.confirm("Undo all changes?", "This puts these settings back exactly as they were:\n\n• " + "\n• ".join(names),
                             ok="Undo all"):
             return
@@ -272,7 +287,7 @@ class ScanPage(ctk.CTkFrame):
         if eng is None:
             self.status.configure(text=self.app.backup_error or "Not ready.")
             return
-        self.app.in_background(lambda: run_scan(eng.ctx.runner, eng.ctx.registry), self.done)
+        self.app.in_background(lambda: run_scan(eng.ctx.runner, eng.ctx.registry, refresh_rates=eng.ctx.refresh_rates), self.done)
 
     def done(self, result: Any) -> None:
         self.button.configure(state="normal")
@@ -295,7 +310,7 @@ class ScanPage(ctk.CTkFrame):
                 self._warning_row(box, "✗", RED, e, "")
             for w in r.warnings:
                 hint = {"power_plan": "Fix it in Tweaks", "game_mode": "Fix it in Tweaks",
-                        "startup_apps": "Startup apps (coming next)"}.get(w.fix, w.fix)
+                        "startup_apps": "See Startup apps in Tweaks", "launcher": "Use Game launcher"}.get(w.fix, w.fix)
                 self._warning_row(box, "!" if w.severity == "warning" else "i", AMBER if w.severity == "warning" else ACCENT, w.message, hint)
             ctk.CTkFrame(box, height=8, fg_color="transparent").pack()
             row += 1
@@ -334,9 +349,11 @@ class ScanPage(ctk.CTkFrame):
         f.pack(fill="x", padx=16, pady=3)
         ctk.CTkLabel(f, text=icon, width=22, height=22, corner_radius=11, fg_color=color, text_color="white",
                      font=ctk.CTkFont(weight="bold")).pack(side="left", anchor="n")
-        ctk.CTkLabel(f, text=text, justify="left", wraplength=640).pack(side="left", padx=10, anchor="w")
+        col = ctk.CTkFrame(f, fg_color="transparent")
+        col.pack(side="left", fill="x", expand=True, padx=10)
+        ctk.CTkLabel(col, text=text, justify="left", anchor="w", wraplength=780).pack(anchor="w")
         if hint:
-            ctk.CTkLabel(f, text=hint, text_color=MUTED).pack(side="right", anchor="n")
+            ctk.CTkLabel(col, text="→ " + hint, text_color=MUTED, justify="left", anchor="w", wraplength=780).pack(anchor="w")
 
 
 class TweaksPage(ctk.CTkFrame):
@@ -367,7 +384,11 @@ class TweaksPage(ctk.CTkFrame):
             return
         self.summary.configure(text="Reading current settings…")
         eng = app.engine
-        app.in_background(lambda: {t.id: (t.status(eng.ctx), t.available(eng.ctx)) for t in eng.tweaks}, self.render)
+        def load() -> dict:
+            eng.add(startup_tweaks(eng.ctx))
+            every = eng.tweaks + [t for t in eng.extra if isinstance(t, StartupAppTweak)]
+            return {t.id: (t.status(eng.ctx), t.available(eng.ctx)) for t in every}
+        app.in_background(load, self.render)
 
     def render(self, statuses: Any) -> None:
         eng = self.app.engine
@@ -378,11 +399,39 @@ class TweaksPage(ctk.CTkFrame):
         for i, tweak in enumerate(eng.tweaks):
             status, unavailable = statuses.get(tweak.id, (None, None))
             self._tweak_card(i, tweak, status, unavailable)
-        for j, (title, sub) in enumerate([("Startup apps: see and switch off apps that start with Windows", "Coming next")]):
-            c = card(self.list)
-            c.grid(row=100 + j, column=0, sticky="ew", padx=2, pady=4)
-            ctk.CTkLabel(c, text=title, text_color=MUTED, font=ctk.CTkFont(size=14, weight="bold")).pack(side="left", padx=16, pady=12)
-            ctk.CTkLabel(c, text=sub, text_color=MUTED).pack(side="right", padx=16)
+        self._startup_card([t for t in eng.extra if isinstance(t, StartupAppTweak)], statuses)
+
+    def _startup_card(self, items: list[StartupAppTweak], statuses: dict) -> None:
+        c = card(self.list)
+        c.grid(row=100, column=0, sticky="ew", padx=2, pady=(14, 4))
+        c.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(c, text="Startup apps", font=ctk.CTkFont(size=15, weight="bold")).grid(row=0, column=0, columnspan=4, sticky="w", padx=16, pady=(12, 0))
+        ctk.CTkLabel(c, text="Tick apps you don't need to start with Windows. Fewer startup apps means more free memory and CPU "
+                     "while you play. Nothing is deleted (it's the same switch as Task Manager's Startup tab) and you can still open "
+                     "them yourself. Takes effect the next time you sign in.", wraplength=760, justify="left",
+                     text_color=("#2A303A", "#C5CCD6")).grid(row=1, column=0, columnspan=4, sticky="w", padx=16, pady=(4, 8))
+        if not items:
+            ctk.CTkLabel(c, text="No startup apps found.", text_color=MUTED).grid(row=2, column=0, sticky="w", padx=16, pady=(0, 12))
+            return
+        eng = self.app.engine
+        for i, t in enumerate(items, start=2):
+            status, locked = statuses.get(t.id, (None, None))
+            var = ctk.BooleanVar(value=False)
+            self.checks[t.id] = var
+            box = ctk.CTkCheckBox(c, text="", variable=var, width=24, command=self.update_summary)
+            box.grid(row=i, column=0, padx=(16, 4), pady=3, sticky="w")
+            ctk.CTkLabel(c, text=t.entry.name, font=ctk.CTkFont(weight="bold"), anchor="w").grid(row=i, column=1, sticky="w")
+            if locked:
+                box.configure(state="disabled")
+                text, col = locked.replace("kept on: ", "Kept on: "), AMBER
+            else:
+                text, col = (status.detail if status else "") + f"  ·  {t.entry.where}", MUTED
+            ctk.CTkLabel(c, text=text, text_color=col, anchor="e").grid(row=i, column=2, sticky="e", padx=8)
+            if eng.ctx.backup.has_backup(t.id):
+                ctk.CTkButton(c, text="Undo", width=64, height=24, fg_color="transparent", border_width=1, border_color=RED,
+                              text_color=RED, hover_color=("#F4DADA", "#2A1719"),
+                              command=lambda t=t: self.undo(t)).grid(row=i, column=3, padx=(0, 16))
+        ctk.CTkFrame(c, height=8, width=1, fg_color="transparent").grid(row=len(items) + 2, column=0, columnspan=4)
 
     def _tweak_card(self, row: int, t: Tweak, status: Any, unavailable: str | None = None) -> None:
         eng = self.app.engine
@@ -432,10 +481,11 @@ class TweaksPage(ctk.CTkFrame):
 
     def selected(self) -> dict[str, str | None]:
         out: dict[str, str | None] = {}
-        for t in self.app.engine.tweaks:
-            if self.checks.get(t.id) and self.checks[t.id].get():
-                label = self.choices[t.id].get() if t.id in self.choices else None
-                out[t.id] = next((k for k, v in t.options.items() if v == label), None) if label else None
+        for tid, var in self.checks.items():
+            if var.get():
+                t = self.app.engine.get(tid)
+                label = self.choices[tid].get() if tid in self.choices else None
+                out[tid] = next((k for k, v in t.options.items() if v == label), None) if label else None
         return out
 
     def update_summary(self) -> None:
@@ -498,6 +548,188 @@ class LogPage(ctk.CTkFrame):
         box.configure(state="disabled")
         box.see("end")
         box.xview_moveto(0)                       # start of the line, not the end of the longest one
+
+
+class LauncherPage(ctk.CTkFrame):
+    """Pick a game, choose which apps to close, and play. Everything is put back when the game closes."""
+
+    def __init__(self, master: Any, app: App, key: str) -> None:
+        super().__init__(master, fg_color="transparent")
+        self.app, self.busy, self.session = app, False, None
+        self.state_path = app.settings_path.parent / "launcher.json"
+        self.state = gl.LauncherState.load(self.state_path)
+        self.game = ctk.StringVar(value=self.state.games[0] if self.state.games else "")
+        self.start_game = ctk.BooleanVar(value=True)
+        self.priority = ctk.BooleanVar(value=True)
+        self.gpu = ctk.BooleanVar(value=False)
+        self.app_vars: dict[str, ctk.BooleanVar] = {}
+        self.apps: list[gl.RunningApp] = []
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(3, weight=1)
+        heading(self, "Game launcher", "Frees up your PC while you play: closes the apps you choose, gives the game High priority (never "
+                "Realtime), and reopens everything when the game closes. Apps and games are started as you, not as administrator."
+                ).grid(row=0, column=0, sticky="w")
+        if self.state.pending_reopen:
+            b = card(self)
+            b.grid(row=1, column=0, sticky="ew", pady=(12, 0))
+            names = ", ".join(a["name"] for a in self.state.pending_reopen)
+            ctk.CTkLabel(b, text=f"FrameBoost closed {names} during your last game but didn't get to reopen them.",
+                         wraplength=640, justify="left").pack(side="left", padx=16, pady=12)
+            ctk.CTkButton(b, text="Reopen them", width=130, command=lambda: self._reopen_pending(b)).pack(side="right", padx=16)
+        # game + options
+        g = card(self)
+        g.grid(row=2, column=0, sticky="ew", pady=12)
+        g.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(g, text="GAME", text_color=MUTED, font=ctk.CTkFont(size=11, weight="bold")).grid(row=0, column=0, sticky="w", padx=16, pady=(12, 0))
+        self.game_label = ctk.CTkLabel(g, text="", font=ctk.CTkFont(size=15, weight="bold"), anchor="w")
+        self.game_label.grid(row=1, column=0, columnspan=2, sticky="w", padx=16)
+        ctk.CTkButton(g, text="Choose game…", width=140, command=self.choose).grid(row=1, column=2, padx=16)
+        opts = ctk.CTkFrame(g, fg_color="transparent")
+        opts.grid(row=2, column=0, columnspan=3, sticky="w", padx=12, pady=(8, 12))
+        ctk.CTkCheckBox(opts, text="Start the game for me (untick to start it yourself from Steam, Epic, Battle.net…)",
+                        variable=self.start_game).pack(anchor="w", pady=2)
+        ctk.CTkCheckBox(opts, text="Give the game High priority (never Realtime)", variable=self.priority).pack(anchor="w", pady=2)
+        self.gpu_box = ctk.CTkCheckBox(opts, text="Use the high-performance GPU for this game (for PCs with two graphics chips; stays set, "
+                                       "can be undone)", variable=self.gpu)
+        self.gpu_box.pack(anchor="w", pady=2)
+        # apps to close
+        a = card(self)
+        a.grid(row=3, column=0, sticky="nsew")
+        a.grid_columnconfigure(0, weight=1)
+        a.grid_rowconfigure(1, weight=1)
+        top = ctk.CTkFrame(a, fg_color="transparent")
+        top.grid(row=0, column=0, sticky="ew", padx=16, pady=(12, 4))
+        ctk.CTkLabel(top, text="Close these apps while I play", font=ctk.CTkFont(size=15, weight="bold")).pack(side="left")
+        ctk.CTkButton(top, text="Refresh", width=90, height=28, command=self.refresh).pack(side="right")
+        self.app_list = ctk.CTkScrollableFrame(a, fg_color="transparent", height=180)
+        self.app_list.grid(row=1, column=0, sticky="nsew", padx=8)
+        self.app_list.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(a, text="Each app is asked to close; ones that don't respond within 4 seconds (like tray apps) are ended, so save your "
+                     "work first. Windows, security software, anti-cheat and game launchers are never closed.", text_color=MUTED,
+                     wraplength=760, justify="left").grid(row=2, column=0, sticky="w", padx=16, pady=(4, 12))
+        # bottom
+        bottom = ctk.CTkFrame(self, fg_color="transparent")
+        bottom.grid(row=4, column=0, sticky="ew", pady=(10, 0))
+        bottom.grid_columnconfigure(0, weight=1)
+        self.status = ctk.CTkLabel(bottom, text="", text_color=MUTED, wraplength=640, justify="left", anchor="w")
+        self.status.grid(row=0, column=0, sticky="w")
+        self.go = ctk.CTkButton(bottom, text="Start", width=160, height=40, command=self.start)
+        self.go.grid(row=0, column=1, sticky="e")
+        self._show_game()
+        self.refresh()
+
+    def _show_game(self) -> None:
+        path = self.game.get()
+        if path:
+            p = gl.PureWindowsPath(path)
+            where = "\\".join(p.parts[-3:-1])
+            self.game_label.configure(text=f"{p.name}    (…\\{where})")
+        else:
+            self.game_label.configure(text="No game chosen yet")
+        if path and self.app.engine:
+            t = gl.GpuPreferenceTweak(path)
+            on = t.status(self.app.engine.ctx).applied
+            self.gpu_box.configure(text="Use the high-performance GPU for this game" + (" ✓ already set" if on else
+                                   " (for PCs with two graphics chips; stays set, can be undone)"))
+
+    def choose(self) -> None:
+        from tkinter import filedialog
+        path = filedialog.askopenfilename(title="Choose the game's .exe", filetypes=[("Games", "*.exe")])
+        if path:
+            self.set_game(path.replace("/", "\\"))
+
+    def set_game(self, path: str) -> None:
+        self.game.set(path)
+        self.state.games = [path] + [g for g in self.state.games if g.lower() != path.lower()][:7]
+        self.state.save(self.state_path)
+        self._show_game()
+
+    def refresh(self) -> None:
+        eng = self.app.engine
+        if eng is None:
+            return
+        self.status.configure(text="Looking for running apps…")
+        game = gl.PureWindowsPath(self.game.get()).stem.lower() if self.game.get() else ""
+        self.app.in_background(lambda: gl.list_running(eng.ctx.runner, exclude={game} if game else set()), self._show_apps)
+
+    def _show_apps(self, apps: Any) -> None:
+        for w in self.app_list.winfo_children():
+            w.destroy()
+        if isinstance(apps, Exception):
+            self.status.configure(text=f"Couldn't list apps: {apps}", text_color=RED)
+            return
+        self.apps, self.app_vars = apps, {}
+        approved = {n.lower() for n in self.state.close_apps}
+        for i, ap in enumerate(apps):
+            var = ctk.BooleanVar(value=ap.name.lower() in approved and not ap.protected)
+            self.app_vars[ap.name] = var
+            box = ctk.CTkCheckBox(self.app_list, text="", variable=var, width=24)
+            box.grid(row=i, column=0, padx=(8, 4), pady=2, sticky="w")
+            ctk.CTkLabel(self.app_list, text=ap.name + (f"  ×{ap.count}" if ap.count > 1 else ""), anchor="w").grid(row=i, column=1, sticky="w")
+            if ap.protected:
+                box.configure(state="disabled")
+                ctk.CTkLabel(self.app_list, text=f"Not closed: {ap.protected}", text_color=MUTED).grid(row=i, column=2, sticky="e", padx=8)
+            else:
+                ctk.CTkLabel(self.app_list, text=f"{ap.memory_mb:,} MB", text_color=MUTED).grid(row=i, column=2, sticky="e", padx=8)
+        if getattr(self, "_result", None):
+            text, color = self._result
+            self._result = None
+            self.status.configure(text=text, text_color=color)
+        else:
+            self.status.configure(text=f"{len(apps)} apps running. Tick the ones to close while you play.", text_color=MUTED)
+
+    def start(self) -> None:
+        if self.busy:
+            if self.session:
+                self.session.stop.set()
+                self.status.configure(text="Stopping and putting things back…")
+            return
+        path, eng = self.game.get(), self.app.engine
+        if eng is None:
+            return self.app.alert("Not ready", self.app.backup_error or "FrameBoost isn't ready.")
+        if not path:
+            return self.app.alert("Choose a game first", "Press “Choose game…” and pick the game's .exe file.")
+        close = [ap for ap in self.apps if self.app_vars.get(ap.name) and self.app_vars[ap.name].get() and not ap.protected]
+        self.state.close_apps = sorted({ap.name for ap in close})
+        self.state.save(self.state_path)
+        lines = [f"Game: {gl.PureWindowsPath(path).name}" + (" (FrameBoost starts it)" if self.start_game.get() else " (you start it)")]
+        lines.append("Close while playing: " + (", ".join(ap.name for ap in close) or "nothing"))
+        if self.priority.get():
+            lines.append("High priority for the game")
+        if self.gpu.get():
+            lines.append("High-performance GPU for this game (stays set; undo any time)")
+        if not self.app.confirm("Start?", "\n".join(lines) + "\n\nEverything closed is reopened when the game closes.", ok="Start"):
+            return
+        plan = gl.SessionPlan(path, close, self.start_game.get(), self.priority.get())
+        self.session = gl.Session(plan, eng.ctx.runner, self.state, self.state_path, eng.ctx.log,
+                                  lambda text: self.app._jobs.put(lambda: self.status.configure(text=text, text_color=MUTED)))
+        want_gpu = self.gpu.get()
+
+        def work() -> str:
+            gpu_note = ""
+            if want_gpu:
+                t = gl.GpuPreferenceTweak(path)
+                eng.add([t])
+                ask = lambda msg: self.app.ask_from_worker("No restore point", msg + "\n\nContinue without one?")  # noqa: E731
+                [r] = eng.apply({t.id: None}, ask)
+                gpu_note = "" if r.ok else f" (GPU choice: {r.message})"
+            return self.session.run() + gpu_note
+
+        self.busy = True
+        self.go.configure(text="Stop & restore", fg_color=RED, hover_color="#B9443F")
+        self.app.in_background(work, self._done)
+
+    def _done(self, result: Any) -> None:
+        self.busy = False
+        self.go.configure(text="Start", fg_color=ACCENT, hover_color=("#36719F", "#144870"))
+        self._show_game()
+        self._result = (str(result), RED if isinstance(result, Exception) else GREEN)
+        self.refresh()
+
+    def _reopen_pending(self, banner: Any) -> None:
+        names = gl.reopen_pending(self.app.engine.ctx.runner, self.state, self.state_path)
+        banner.destroy()
+        self.status.configure(text=f"Reopened {', '.join(names)}.")
 
 
 class ComingSoonPage(ctk.CTkFrame):

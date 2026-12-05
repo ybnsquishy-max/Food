@@ -49,6 +49,7 @@ def main(argv: list[str] | None = None) -> int:
         registry, runner = demo_registry(), FakeWindows()
         cleaner = demo_clean_targets()           # demo mode never deletes real files
         mouse = None                             # ...or changes the real mouse settings
+        folders, rates = (lambda: [("HKCU", "Steam.lnk")]), (lambda: (60, 144))
     else:
         from frameboost.system import WindowsRegistry
         data = data_dir()
@@ -56,6 +57,9 @@ def main(argv: list[str] | None = None) -> int:
         from frameboost.system import set_mouse_acceleration
         from frameboost.tweaks import clean_targets
         cleaner, mouse = clean_targets, set_mouse_acceleration       # the real system, only here
+        from frameboost.startup import real_startup_folder_files
+        from frameboost.system import display_refresh_rates
+        folders, rates = real_startup_folder_files, display_refresh_rates
 
     log_path = data / "frameboost.log"
     log = setup_logging(log_path)
@@ -63,7 +67,8 @@ def main(argv: list[str] | None = None) -> int:
     engine, error = None, None
     try:
         backup = BackupStore(data / "backup.json", registry, log)
-        engine = TweakEngine(TweakContext(registry, runner, backup, log, clean_targets=cleaner, apply_mouse=mouse))
+        engine = TweakEngine(TweakContext(registry, runner, backup, log, clean_targets=cleaner, apply_mouse=mouse,
+                                          startup_folder_files=folders, refresh_rates=rates))
     except BackupError as exc:
         log.error("BACKUP FILE PROBLEM  %s", exc)
         error = str(exc)
@@ -148,12 +153,76 @@ def self_test(apply_undo: bool, demo: bool) -> int:
                 problems.append(f"backup not empty after undo: {engine.ctx.backup.entries}")
         # leave the test machine as we found it
         registry.write("HKCU", game_bar, "AutoGameModeEnabled", orig_game_mode) if orig_game_mode else registry.delete("HKCU", game_bar, "AutoGameModeEnabled")
+        if not demo:
+            problems += _self_test_startup_and_launcher(registry, runner, engine, data, log)
         print("LOG:\n" + (data / "frameboost.log").read_text(encoding="utf-8"))
 
     print("SELF-TEST", "PASSED" if not problems else "FAILED")
     for p_ in problems:
         print("PROBLEM:", p_)
     return 0 if not problems else 1
+
+
+def _self_test_startup_and_launcher(registry, runner, engine, data: Path, log) -> list[str]:
+    """Real-Windows checks for startup apps, the launcher's process handling and the display reading."""
+    import subprocess
+    import time
+    from frameboost import launcher
+    from frameboost.startup import APPROVED, is_enabled, list_entries, startup_tweaks
+    from frameboost.system import RegValue, display_refresh_rates
+    problems: list[str] = []
+    print("DISPLAY refresh (current, max):", display_refresh_rates())
+
+    # startup apps: a dummy entry, switched off and back on
+    run_key = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    registry.write("HKCU", run_key, "FrameBoostSelfTest", RegValue(r"C:\Windows\notepad.exe", "REG_SZ"))
+    try:
+        engine.add(startup_tweaks(engine.ctx))
+        entry = next((e for e in list_entries(engine.ctx) if e.name == "FrameBoostSelfTest"), None)
+        tid = "startup:HKCU:Run:FrameBoostSelfTest"
+        if not entry:
+            problems.append("startup: dummy entry not listed")
+        else:
+            [r] = engine.apply({tid: None}, lambda m: True)
+            print("STARTUP disable:", r.ok, r.message)
+            if is_enabled(engine.ctx, entry):
+                problems.append("startup: still enabled after disabling")
+            engine.undo(tid)
+            if registry.read("HKCU", APPROVED + r"\Run", "FrameBoostSelfTest") is not None:
+                problems.append("startup: approved flag not removed by undo")
+            print("STARTUP undo ok:", is_enabled(engine.ctx, entry))
+    finally:
+        registry.delete("HKCU", run_key, "FrameBoostSelfTest")
+
+    # launcher: notepad as the background app, a short ping as "the game"
+    apps = launcher.list_running(runner)
+    print("RUNNING apps:", [(a.name, a.memory_mb) for a in apps[:8]])
+    note = subprocess.Popen([r"C:\Windows\notepad.exe"])
+    time.sleep(2)
+    game = subprocess.Popen(["ping", "-n", "8", "127.0.0.1"], stdout=subprocess.DEVNULL)
+    try:
+        bg = next((a for a in launcher.list_running(runner) if a.name.lower() == "notepad"), None)
+        plan = launcher.SessionPlan(r"C:\Windows\System32\PING.EXE", [bg] if bg else [], start_game=False)
+        statuses: list[str] = []
+        session = launcher.Session(plan, runner, launcher.LauncherState(), data / "launcher.json", log, statuses.append,
+                                   poll=1.0, start_timeout=20)
+        result = session.run()
+        print("LAUNCH statuses:", statuses)
+        print("LAUNCH result:", result)
+        if not bg:
+            problems.append("launcher: notepad not listed")
+        if note.poll() is None:
+            problems.append("launcher: notepad wasn't closed")
+        if not any("High priority" in t for t in statuses):
+            print("LAUNCH note: priority not confirmed:", statuses)
+        if "closed" not in result:
+            problems.append(f"launcher: unexpected result {result!r}")
+    finally:
+        for p in (note, game):
+            if p.poll() is None:
+                p.kill()
+        subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)   # the reopened copy
+    return problems
 
 
 def _fatal(message: str) -> None:

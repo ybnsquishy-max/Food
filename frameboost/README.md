@@ -18,8 +18,9 @@ A free, open gaming optimizer for Windows 10 and 11 that only does things it can
 | Tweak: Game Mode on | ✅ |
 | Tweaks: Game Bar background capture off, optimizations for windowed games, hardware-accelerated GPU scheduling, visual effects for performance, mouse acceleration off, temp/shader cache clean | ✅ |
 | Auto-update (checks GitHub, asks first, verifies the checksum, keeps the old .exe until the new one is in place) | ✅ |
-| Startup apps | Next |
-| Game launcher (close approved apps, High priority, restore on exit) | Next |
+| Startup apps (switch off what starts with Windows, the same way Task Manager does) | ✅ |
+| Game launcher (close approved apps, High priority, high-performance GPU per game, reopen everything after) | ✅ |
+| Scan: refresh rate set below what the screen supports, RAM below its rated speed (XMP/EXPO), single-channel RAM, two-GPU laptops | ✅ |
 | Benchmark with PresentMon (average FPS, 1% lows, frame-time graph, history) | Next |
 | Drivers & in-game settings tips | Next |
 
@@ -69,6 +70,23 @@ This installs the build tools into `.venv`, runs the tests, and creates `dist\Fr
 | **Clean temporary files** (safe, **can't be undone**) | Deletes files older than a day from `%TEMP%` and `C:\Windows\Temp`; optionally everything in the DirectX/NVIDIA/AMD/Intel shader caches. Skips files in use, never follows links. Doesn't raise FPS; shader caches rebuild (brief stutter). | Not reversible (files are deleted). The restore point doesn't bring back deleted files either. |
 
 Deliberately **not** included: "network throttling", Nagle, CPU priority/"Win32PrioritySeparation", timer-resolution and similar registry tricks found in many optimizers. They have no measurable benefit on modern Windows, and some interfere with anti-cheat.
+
+## Game launcher
+
+Choose a game's `.exe`, tick the background apps to close, and press **Start**:
+
+1. The ticked apps are asked to close (ones that don't respond within 4 seconds, like tray apps, are ended, so save your work first).
+2. The game is started through Explorer, so it runs as you rather than as administrator. Or untick "Start the game for me" and launch it from Steam, Epic or Battle.net; FrameBoost waits for it.
+3. The game gets **High** priority, never Realtime (which can freeze input and audio). If the game or its anti-cheat refuses, it simply stays at Normal.
+4. When the game closes, every app that was closed is reopened. If FrameBoost itself is closed mid-game, it offers to reopen them next time.
+
+Never closed: Windows' own processes, security software (Defender and others), anti-cheat (Vanguard, Easy Anti-Cheat, BattlEye, FACEIT) and game launchers (Steam, Epic, Battle.net, Riot Client, EA, Ubisoft…).
+
+**High-performance GPU for this game** (optional, stays set, undoable) writes `GpuPreference=2;` for the game under `HKCU\Software\Microsoft\DirectX\UserGpuPreferences`, exactly what *Settings → Display → Graphics → High performance* does. On laptops with two graphics chips this is often the biggest FPS fix of all.
+
+## Startup apps
+
+The Tweaks page lists everything that starts with Windows (the Run registry keys and the Startup folders). Ticking an app and pressing Apply sets the same "disabled" flag Task Manager's Startup tab uses (`…\Explorer\StartupApproved`), so nothing is deleted and Undo (or Task Manager) switches it back on. Security software and Riot Vanguard are shown but locked.
 
 ## Auto-update
 

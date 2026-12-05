@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 from .system import Registry, Runner, powershell
 from .tweaks import POWER_SAVER, active_scheme, is_performance_plan
@@ -37,7 +37,8 @@ $batt = Get-CimInstance Win32_Battery | Select-Object -First 1
                     max_mhz = $cpu.MaxClockSpeed }
   ram = [ordered]@{ total_gb = [math]::Round($cs.TotalPhysicalMemory / 1GB, 1);
                     speed_mhz = (Get-CimInstance Win32_PhysicalMemory | Measure-Object -Property ConfiguredClockSpeed -Maximum).Maximum;
-                    sticks = @(Get-CimInstance Win32_PhysicalMemory).Count }
+                    sticks = @(Get-CimInstance Win32_PhysicalMemory).Count;
+                    type = (Get-CimInstance Win32_PhysicalMemory | Select-Object -First 1).SMBIOSMemoryType }
   gpus = @(Get-CimInstance Win32_VideoController | ForEach-Object { [ordered]@{
            name = $_.Name; driver_version = $_.DriverVersion; driver_date = (D $_.DriverDate);
            refresh_hz = $_.CurrentRefreshRate; resolution = "$($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution)" } })
@@ -101,7 +102,9 @@ class ScanResult:
         return {"SSD": "SSD", "HDD": "Hard drive (HDD)"}.get(media, media or "Unknown")
 
 
-def run_scan(runner: Runner, registry: Registry, today: date | None = None) -> ScanResult:
+def run_scan(runner: Runner, registry: Registry, today: date | None = None,
+             refresh_rates: "Callable[[], tuple[int, int] | None] | None" = None) -> ScanResult:
+    """`refresh_rates` reads the display's current and best refresh rate (only connected in the real app)."""
     result = ScanResult()
     res = powershell(runner, SCAN_PS, timeout=120)
     try:
@@ -121,6 +124,13 @@ def run_scan(runner: Runner, registry: Registry, today: date | None = None) -> S
         result.game_mode_on = True if v is None else bool(v.value)            # missing = Windows default (on)
     except Exception as exc:
         result.errors.append(f"Game Mode setting couldn't be read: {exc}")
+    if refresh_rates:
+        try:
+            rates = refresh_rates()
+            if rates:
+                result.raw["display_hz"] = {"current": rates[0], "max": rates[1]}
+        except Exception as exc:
+            result.errors.append(f"Display refresh rate couldn't be read: {exc}")
     result.warnings = find_warnings(result, today or date.today())
     return result
 
@@ -151,6 +161,27 @@ def find_warnings(r: ScanResult, today: date) -> list[Warning_]:
     startup = r.raw.get("startup_apps")
     if isinstance(startup, int) and startup > 10:
         w.append(Warning_("info", f"{startup} apps start with Windows. Disabling ones you don't need frees memory and CPU.", "startup_apps"))
+    hz = r.raw.get("display_hz") or {}
+    if isinstance(hz.get("current"), int) and isinstance(hz.get("max"), int) and hz["max"] >= hz["current"] + 10 and hz["current"] > 1:
+        w.append(Warning_("warning", f"Your screen supports {hz['max']} Hz but is set to {hz['current']} Hz. Switching up makes every game "
+                                     "look and feel smoother, and is free.",
+                          "Settings → System → Display → Advanced display → Choose a refresh rate"))
+    ram = r.raw.get("ram") or {}
+    speed, mtype = ram.get("speed_mhz"), ram.get("type")
+    if isinstance(speed, int) and speed > 0 and ((mtype == 26 and speed <= 2666) or (mtype == 34 and speed <= 4800)):
+        kind = "DDR4" if mtype == 26 else "DDR5"
+        typical = "3200–3600" if mtype == 26 else "6000"
+        w.append(Warning_("info", f"Your {kind} RAM is running at {speed} MHz. Most gaming RAM is rated faster ({typical} MHz) through its "
+                                  "XMP/EXPO profile, which is switched on in the BIOS. If yours is, enabling it can raise FPS noticeably "
+                                  "(often 5–15% on AMD Ryzen).", "Check your RAM's rated speed, then turn on XMP/EXPO in the BIOS"))
+    if ram.get("sticks") == 1:
+        w.append(Warning_("info", "Only one RAM stick (single-channel). A second matching stick (dual-channel) can raise FPS in CPU-heavy "
+                                  "games, and a lot if you use built-in graphics."))
+    real_gpus = [g.get("name") or "" for g in r.raw.get("gpus") or []
+                 if not _is_virtual_adapter(g.get("name") or "") and not _is_basic_adapter(g.get("name") or "")]
+    if len(real_gpus) >= 2 and any(_is_integrated(n) for n in real_gpus) and any(not _is_integrated(n) for n in real_gpus):
+        w.append(Warning_("info", "This PC has two graphics chips. Make sure games use the fast one: in Game launcher, tick "
+                                  "\"Use the high-performance GPU\" for each game.", "launcher"))
     for gpu in r.raw.get("gpus") or []:
         d = _parse_date(gpu.get("driver_date"))
         name = gpu.get("name") or "GPU"
@@ -163,6 +194,12 @@ def find_warnings(r: ScanResult, today: date) -> list[Warning_]:
         if _is_basic_adapter(name):
             w.append(Warning_("warning", "Windows is using its basic display driver: install your graphics card's driver.", "See Drivers & tips."))
     return w
+
+
+def _is_integrated(name: str) -> bool:
+    n = name.lower()
+    return ("intel" in n and any(x in n for x in ("uhd", "iris", "hd graphics"))) or \
+        ("radeon" in n and "graphics" in n and not any(x in n for x in ("rx ", "pro ", "vii"))) or "vega" in n and "rx" not in n
 
 
 def _is_basic_adapter(name: str) -> bool:

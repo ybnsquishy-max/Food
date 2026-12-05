@@ -42,6 +42,8 @@ class TweakContext:
     # settings of the machine they run on.
     clean_targets: "Callable[[bool], list[tuple[str, Path, float]]] | None" = None   # folders cleaning may touch
     apply_mouse: "Callable[[int, int, int], bool] | None" = None                     # apply mouse settings live
+    startup_folder_files: "Callable[[], list[tuple[str, str]]] | None" = None        # list the Startup folders
+    refresh_rates: "Callable[[], tuple[int, int] | None] | None" = None              # read the display's refresh rates
 
 
 class Tweak(ABC):
@@ -485,6 +487,7 @@ class ApplyResult:
 class TweakEngine:
     ctx: TweakContext
     tweaks: list[Tweak] = field(default_factory=lambda: list(ALL_TWEAKS))
+    extra: list[Tweak] = field(default_factory=list)       # startup entries, per-game GPU preferences
     restore_point_done: bool = False
 
     def __post_init__(self) -> None:
@@ -492,7 +495,14 @@ class TweakEngine:
             t.register_restore(self.ctx.backup, self.ctx)
 
     def get(self, tweak_id: str) -> Tweak:
-        return next(t for t in self.tweaks if t.id == tweak_id)
+        return next(t for t in self.tweaks + self.extra if t.id == tweak_id)
+
+    def add(self, tweaks: list[Tweak]) -> None:
+        """Add tweaks found at run time (startup entries, per-game GPU choices). Replaces ones with the same id."""
+        ids = {t.id for t in tweaks}
+        self.extra = [t for t in self.extra if t.id not in ids] + list(tweaks)
+        for t in tweaks:
+            t.register_restore(self.ctx.backup, self.ctx)
 
     def ensure_restore_point(self, confirm_without: Callable[[str], bool]) -> bool:
         """Make a restore point once per session. If Windows won't, ask the user whether to carry on
@@ -544,7 +554,7 @@ class TweakEngine:
         return results
 
     def _after_undo(self, ids: list[str]) -> None:
-        for t in self.tweaks:
+        for t in self.tweaks + self.extra:
             if t.id in ids:
                 try:
                     t.after_undo(self.ctx)
