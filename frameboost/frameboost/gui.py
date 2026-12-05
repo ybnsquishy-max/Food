@@ -14,6 +14,7 @@ import customtkinter as ctk
 from . import APP_NAME, __version__, updater
 from .backup import BackupError
 from . import launcher as gl
+from . import tips
 from .scan import ScanResult, run_scan
 from .startup import StartupAppTweak, startup_tweaks
 from .tweaks import Tweak, TweakEngine
@@ -92,7 +93,7 @@ class App(ctk.CTk):
         ctk.CTkLabel(bar, text="Honest, reversible tweaks", text_color=MUTED).grid(row=1, column=0, padx=22, pady=(0, 22), sticky="w")
         self.nav: dict[str, ctk.CTkButton] = {}
         items = [("scan", "System scan"), ("tweaks", "Tweaks"), ("launcher", "Game launcher"),
-                 ("benchmark", "Benchmark"), ("tips", "Drivers & tips"), ("log", "Change log")]
+                 ("benchmark", "Benchmark"), ("tips", "Target FPS & tips"), ("log", "Change log")]
         for i, (key, label) in enumerate(items):
             b = ctk.CTkButton(bar, text=label, anchor="w", height=38, corner_radius=8, fg_color="transparent",
                               text_color=("#1B1F27", "#DCE1E8"), hover_color=("#D5DAE1", "#1E242D"),
@@ -126,7 +127,7 @@ class App(ctk.CTk):
             if key in self.pages:
                 self.pages[key].destroy()
             self.pages[key] = {"scan": ScanPage, "tweaks": TweaksPage, "log": LogPage,
-                               "launcher": LauncherPage}.get(key, ComingSoonPage)(self.content, self, key)
+                               "launcher": LauncherPage, "tips": TargetPage}.get(key, ComingSoonPage)(self.content, self, key)
         self.pages[key].grid(row=0, column=0, sticky="nsew")
 
     # ------------------------------------------------------------------ updates
@@ -730,6 +731,116 @@ class LauncherPage(ctk.CTkFrame):
         names = gl.reopen_pending(self.app.engine.ctx.runner, self.state, self.state_path)
         banner.destroy()
         self.status.configure(text=f"Reopened {', '.join(names)}.")
+
+
+class TargetPage(ctk.CTkFrame):
+    """Pick a game and a target FPS; get the in-game settings, an FPS cap and driver tips for this PC."""
+
+    def __init__(self, master: Any, app: App, key: str) -> None:
+        super().__init__(master, fg_color="transparent")
+        self.app = app
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(2, weight=1)
+        heading(self, "Target FPS & tips", "Choose a game and the FPS you want. FrameBoost lists the in-game settings to use, how to "
+                "lock your FPS at that number, and what to try if you're still short, matched to your graphics card. It doesn't "
+                "change game files, and it doesn't guess FPS numbers: the Benchmark will measure the real result.").grid(row=0, column=0, sticky="w")
+        bar = ctk.CTkFrame(self, fg_color="transparent")
+        bar.grid(row=1, column=0, sticky="ew", pady=12)
+        self.hz = self._screen_hz()
+        names = [g.name for g in tips.GAMES]
+        self.game = ctk.StringVar(value=names[0])
+        targets = sorted({60, 120, 144, 165, 240, 360} | ({self.hz} if self.hz else set()))
+        default = self.hz if self.hz and self.hz >= 60 else 144
+        self.target = ctk.StringVar(value=self._label(default))
+        ctk.CTkLabel(bar, text="Game").pack(side="left", padx=(0, 8))
+        ctk.CTkOptionMenu(bar, values=names, variable=self.game, width=190, command=lambda _: self.render()).pack(side="left")
+        ctk.CTkLabel(bar, text="Target").pack(side="left", padx=(20, 8))
+        ctk.CTkOptionMenu(bar, values=[self._label(t) for t in targets], variable=self.target, width=210,
+                          command=lambda _: self.render()).pack(side="left")
+        self.body = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        self.body.grid(row=2, column=0, sticky="nsew")
+        self.body.grid_columnconfigure(0, weight=1)
+        self.render()
+
+    def _label(self, fps: int) -> str:
+        return f"{fps} FPS" + ("  (your screen)" if fps == self.hz else "")
+
+    def _screen_hz(self) -> int | None:
+        r = self.app.scan
+        if not r:
+            return None
+        hz = (r.raw.get("display_hz") or {}).get("current")
+        gpus = r.get("gpus", default=[]) or []
+        return hz or (gpus[0].get("refresh_hz") if gpus else None)
+
+    def _gpu(self) -> tuple[str, int | None]:
+        r = self.app.scan
+        if not r:
+            return "", None
+        from .scan import _is_basic_adapter, _is_virtual_adapter
+        gpus = [g.get("name") or "" for g in r.get("gpus", default=[]) or []]
+        real = [n for n in gpus if not _is_virtual_adapter(n) and not _is_basic_adapter(n)]
+        best = max(real, key=lambda n: tips.gpu_info(n).tier, default="")
+        return best, r.get("cpu", "threads")
+
+    def render(self) -> None:
+        for w in self.body.winfo_children():
+            w.destroy()
+        g = next(x for x in tips.GAMES if x.name == self.game.get())
+        target = int(self.target.get().split()[0])
+        gpu, threads = self._gpu()
+        p = tips.make_plan(g.key, target, gpu, self.hz, threads if isinstance(threads, int) else None)
+        row = 0
+
+        def block(title: str) -> ctk.CTkFrame:
+            nonlocal row
+            c = card(self.body)
+            c.grid(row=row, column=0, sticky="ew", padx=2, pady=5)
+            c.grid_columnconfigure(1, weight=1)
+            ctk.CTkLabel(c, text=title, font=ctk.CTkFont(size=15, weight="bold")).grid(row=0, column=0, columnspan=3, sticky="w", padx=16, pady=(12, 4))
+            row += 1
+            return c
+
+        def para(c: Any, r: int, text: str, color: Any = ("#2A303A", "#C5CCD6"), bullet: str = "") -> None:
+            ctk.CTkLabel(c, text=(bullet + " " if bullet else "") + text, text_color=color, justify="left", anchor="w",
+                         wraplength=800).grid(row=r, column=0, columnspan=3, sticky="w", padx=16, pady=1)
+
+        if not self.app.scan:
+            c = block("Run the System scan first")
+            para(c, 1, "Without a scan, FrameBoost doesn't know your graphics card or screen, so this advice is generic.", AMBER)
+            ctk.CTkFrame(c, height=8, fg_color="transparent").grid(row=9, column=0)
+        if p.warnings:
+            c = block("Your PC")
+            for i, w in enumerate(p.warnings, start=1):
+                para(c, i, w, bullet="•")
+            ctk.CTkFrame(c, height=8, fg_color="transparent").grid(row=99, column=0)
+        c = block(f"Settings for {g.name}  ·  {'speed first' if p.preset == 'competitive' else 'balanced'}")
+        para(c, 1, f"{p.reason}  Where: {g.where}.", MUTED)
+        for i, (name, value, note) in enumerate(p.settings, start=2):
+            ctk.CTkLabel(c, text=name, anchor="w").grid(row=i, column=0, sticky="w", padx=(16, 12), pady=2)
+            ctk.CTkLabel(c, text=value, anchor="w", font=ctk.CTkFont(weight="bold")).grid(row=i, column=1, sticky="w", pady=2)
+            if note:
+                ctk.CTkLabel(c, text=note, anchor="w", text_color=MUTED, wraplength=360, justify="left").grid(row=i, column=2, sticky="w", padx=(8, 16))
+        ctk.CTkFrame(c, height=8, fg_color="transparent").grid(row=99, column=0)
+        c = block(f"Lock your FPS at {p.cap.split()[-1] if p.cap.split()[-1].isdigit() else target}")
+        para(c, 1, p.cap)
+        para(c, 2, "A steady cap feels smoother than FPS that jumps around, and your graphics card runs cooler.", MUTED)
+        ctk.CTkFrame(c, height=8, fg_color="transparent").grid(row=99, column=0)
+        c = block(f"Still short of {target} FPS? Try these, in order")
+        for i, step in enumerate(p.still_short, start=1):
+            para(c, i, step, bullet=f"{i}.")
+        ctk.CTkFrame(c, height=8, fg_color="transparent").grid(row=99, column=0)
+        if p.driver:
+            vendor = tips.gpu_info(gpu).vendor if gpu else "NVIDIA"
+            c = block(f"{vendor if vendor != 'Unknown' else 'Graphics'} driver settings")
+            for i, d in enumerate(p.driver, start=1):
+                para(c, i, d, bullet="•")
+            links = {"NVIDIA": "https://www.nvidia.com/en-us/software/nvidia-app/", "AMD": "https://www.amd.com/en/support/download/drivers.html",
+                     "Intel": "https://www.intel.com/content/www/us/en/download/785597/intel-arc-iris-xe-graphics-windows.html"}
+            if vendor in links:
+                import webbrowser
+                ctk.CTkButton(c, text=f"Open the {vendor} driver page", width=220,
+                              command=lambda u=links[vendor]: webbrowser.open(u)).grid(row=50, column=0, columnspan=3, sticky="w", padx=16, pady=(8, 12))
 
 
 class ComingSoonPage(ctk.CTkFrame):

@@ -22,7 +22,7 @@ A free, open gaming optimizer for Windows 10 and 11 that only does things it can
 | Game launcher (close approved apps, High priority, high-performance GPU per game, reopen everything after) | ✅ |
 | Scan: refresh rate set below what the screen supports, RAM below its rated speed (XMP/EXPO), single-channel RAM, two-GPU laptops | ✅ |
 | Benchmark with PresentMon (average FPS, 1% lows, frame-time graph, history) | Next |
-| Drivers & in-game settings tips | Next |
+| Target FPS & tips: pick a game and an FPS target; get in-game settings matched to your graphics card, how to cap FPS, next steps and driver settings (NVIDIA/AMD/Intel) | ✅ |
 
 ## Download
 
@@ -87,6 +87,12 @@ Never closed: Windows' own processes, security software (Defender and others), a
 ## Startup apps
 
 The Tweaks page lists everything that starts with Windows (the Run registry keys and the Startup folders). Ticking an app and pressing Apply sets the same "disabled" flag Task Manager's Startup tab uses (`…\Explorer\StartupApproved`), so nothing is deleted and Undo (or Task Manager) switches it back on. Security software and Riot Vanguard are shown but locked.
+
+## Target FPS & tips
+
+Pick CS2, VALORANT, Fortnite, Apex Legends or Overwatch 2 and a target (it defaults to your screen's refresh rate). FrameBoost shows the in-game settings to use (speed-first or balanced, depending on the target and how strong your graphics card is), how to cap FPS in that game (just under your refresh rate, for G-SYNC/FreeSync), what to try next if you're still short, and the matching NVIDIA, AMD or Intel driver settings.
+
+It only recommends: it doesn't edit game files, and it never predicts an FPS number. Measure the result with the Benchmark.
 
 ## Auto-update
 
