@@ -194,14 +194,18 @@ def _self_test_startup_and_launcher(registry, runner, engine, data: Path, log) -
     finally:
         registry.delete("HKCU", run_key, "FrameBoostSelfTest")
 
-    # launcher: notepad as the background app, a short ping as "the game"
+    # launcher: a stand-in "background app" outside the Windows folder (the launcher deliberately ignores
+    # everything under C:\Windows, so Notepad can't be used), and a short ping as "the game"
     apps = launcher.list_running(runner)
     print("RUNNING apps:", [(a.name, a.memory_mb) for a in apps[:8]])
-    note = subprocess.Popen([r"C:\Windows\notepad.exe"])
+    import shutil
+    stand_in = data / "FbBackgroundApp.exe"
+    shutil.copy(r"C:\Windows\System32\PING.EXE", stand_in)
+    note = subprocess.Popen([str(stand_in), "-n", "120", "127.0.0.1"], stdout=subprocess.DEVNULL)
     time.sleep(2)
     game = subprocess.Popen(["ping", "-n", "8", "127.0.0.1"], stdout=subprocess.DEVNULL)
     try:
-        bg = next((a for a in launcher.list_running(runner) if a.name.lower() == "notepad"), None)
+        bg = next((a for a in launcher.list_running(runner) if a.name.lower() == "fbbackgroundapp"), None)
         plan = launcher.SessionPlan(r"C:\Windows\System32\PING.EXE", [bg] if bg else [], start_game=False)
         statuses: list[str] = []
         session = launcher.Session(plan, runner, launcher.LauncherState(), data / "launcher.json", log, statuses.append,
@@ -210,9 +214,11 @@ def _self_test_startup_and_launcher(registry, runner, engine, data: Path, log) -
         print("LAUNCH statuses:", statuses)
         print("LAUNCH result:", result)
         if not bg:
-            problems.append("launcher: notepad not listed")
+            problems.append("launcher: stand-in background app not listed")
         if note.poll() is None:
-            problems.append("launcher: notepad wasn't closed")
+            problems.append("launcher: stand-in background app wasn't closed")
+        if "Reopened 1 app" not in result:
+            problems.append(f"launcher: stand-in app not reopened ({result})")
         if not any("High priority" in t for t in statuses):
             print("LAUNCH note: priority not confirmed:", statuses)
         if "closed" not in result:
@@ -221,7 +227,7 @@ def _self_test_startup_and_launcher(registry, runner, engine, data: Path, log) -
         for p in (note, game):
             if p.poll() is None:
                 p.kill()
-        subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)   # the reopened copy
+        subprocess.run(["taskkill", "/IM", "FbBackgroundApp.exe", "/F"], capture_output=True)   # the reopened copy
     return problems
 
 
