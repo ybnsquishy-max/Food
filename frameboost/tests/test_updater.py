@@ -71,3 +71,19 @@ def test_swap_rolls_back_if_new_file_cant_be_moved(tmp_path, monkeypatch):
 def test_from_source_points_to_download_page(tmp_path):
     with pytest.raises(updater.UpdateError, match="from source"):
         updater.install_and_restart(tmp_path / "x.exe")
+
+
+def test_restart_starts_a_separate_program(tmp_path, monkeypatch):
+    """The new copy must not reuse this copy's PyInstaller temp folder ("Failed to remove temporary directory")."""
+    from frameboost import updater
+    exe = tmp_path / "FrameBoost.exe"
+    exe.write_bytes(b"old")
+    new = tmp_path / "FrameBoost-new.exe"
+    new.write_bytes(b"new")
+    started = {}
+    monkeypatch.setattr(updater.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(updater.sys, "executable", str(exe))
+    monkeypatch.setattr(updater.subprocess, "Popen", lambda args, **kw: started.update(args=args, **kw))
+    updater.install_and_restart(new)
+    assert exe.read_bytes() == b"new"
+    assert started["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"

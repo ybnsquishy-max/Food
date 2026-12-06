@@ -1,3 +1,3 @@
 """FrameBoost: a transparent, reversible gaming optimizer for Windows 10/11."""
-__version__ = "0.5.2"
+__version__ = "0.5.3"
 APP_NAME = "FrameBoost"

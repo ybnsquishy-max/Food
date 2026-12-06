@@ -129,7 +129,15 @@ def install_and_restart(new_exe: Path) -> None:
     current = Path(sys.executable)
     swap_in(new_exe, current)
     # We're already elevated, so the new copy starts elevated without another UAC prompt.
-    subprocess.Popen([str(current)], close_fds=True, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+    subprocess.Popen([str(current)], close_fds=True, env=restart_env(),
+                     creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+
+
+def restart_env() -> dict[str, str]:
+    """Environment for starting the new copy as a separate program. Without PYINSTALLER_RESET_ENVIRONMENT the new
+    .exe inherits this one's PyInstaller settings and keeps using this copy's temporary _MEI folder, so when this
+    copy closes Windows shows "Failed to remove temporary directory"."""
+    return {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
 
 
 def cleanup_old_copy() -> None:
