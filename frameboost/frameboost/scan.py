@@ -168,12 +168,21 @@ def find_warnings(r: ScanResult, today: date) -> list[Warning_]:
                           "Settings → System → Display → Advanced display → Choose a refresh rate"))
     ram = r.raw.get("ram") or {}
     speed, mtype = ram.get("speed_mhz"), ram.get("type")
+    if isinstance(speed, int) and mtype in (26, 34):
+        # Some PCs report the memory clock, which is half the speed RAM is sold and shown at (DDR4-2666 shows as 1333).
+        # Gaming PCs' DDR4 runs at 2133 or more and DDR5 at 4800 or more, so a number well below that is the half value.
+        if speed < (2000 if mtype == 26 else 4000):
+            speed *= 2
     if isinstance(speed, int) and speed > 0 and ((mtype == 26 and speed <= 2666) or (mtype == 34 and speed <= 4800)):
         kind = "DDR4" if mtype == 26 else "DDR5"
         typical = "3200–3600" if mtype == 26 else "6000"
-        w.append(Warning_("info", f"Your {kind} RAM is running at {speed} MHz. Most gaming RAM is rated faster ({typical} MHz) through its "
-                                  "XMP/EXPO profile, which is switched on in the BIOS. If yours is, enabling it can raise FPS noticeably "
-                                  "(often 5–15% on AMD Ryzen).", "Check your RAM's rated speed, then turn on XMP/EXPO in the BIOS"))
+        w.append(Warning_("info", f"Your {kind} RAM is running at {speed} MHz (Task Manager → Performance → Memory shows the same "
+                                  f"number). Many gaming RAM kits are rated faster ({typical} MHz), but only run at that speed once "
+                                  "their XMP/EXPO profile is switched on in the BIOS. If yours is rated faster, switching it on can "
+                                  "raise FPS noticeably (often 5–15% on AMD Ryzen). If it's rated at "
+                                  f"{speed} MHz, it's already at full speed.",
+                          "Find your RAM's rated speed (on the stick's label or the PC's spec sheet). If it's higher, turn on "
+                          "XMP/EXPO in the BIOS"))
     if ram.get("sticks") == 1:
         w.append(Warning_("info", "Only one RAM stick (single-channel). A second matching stick (dual-channel) can raise FPS in CPU-heavy "
                                   "games, and a lot if you use built-in graphics."))

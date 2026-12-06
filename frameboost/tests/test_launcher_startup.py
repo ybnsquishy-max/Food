@@ -170,5 +170,9 @@ def test_refresh_rate_ram_and_hybrid_gpu_warnings():
     assert "DDR4 RAM is running at 2133 MHz" in warn({"ram": {"speed_mhz": 2133, "type": 26, "sticks": 2}})
     assert "RAM" not in warn({"ram": {"speed_mhz": 3600, "type": 26, "sticks": 2}})
     assert "single-channel" in warn({"ram": {"speed_mhz": 3200, "type": 26, "sticks": 1}})
+    # some PCs report half the speed (the memory clock): DDR4-2666 shows as 1333, DDR4-3200 as 1600
+    assert "DDR4 RAM is running at 2666 MHz" in warn({"ram": {"speed_mhz": 1333, "type": 26, "sticks": 2}})
+    assert "RAM" not in warn({"ram": {"speed_mhz": 1600, "type": 26, "sticks": 2}})      # DDR4-3200
+    assert "DDR5 RAM is running at 4800 MHz" in warn({"ram": {"speed_mhz": 2400, "type": 34, "sticks": 2}})
     assert "two graphics chips" in warn({"gpus": [{"name": "Intel(R) UHD Graphics 620"}, {"name": "NVIDIA GeForce RTX 4060 Laptop GPU"}]})
     assert "two graphics chips" not in warn({"gpus": [{"name": "NVIDIA GeForce RTX 3060"}, {"name": "Parsec Virtual Display Adapter"}]})
