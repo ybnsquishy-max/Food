@@ -85,6 +85,10 @@ Never closed: Windows' own processes, security software (Defender and others), a
 
 **High-performance GPU for this game** (optional, stays set, undoable) writes `GpuPreference=2;` for the game under `HKCU\Software\Microsoft\DirectX\UserGpuPreferences`, exactly what *Settings → Display → Graphics → High performance* does. On laptops with two graphics chips this is often the biggest FPS fix of all.
 
+## Lowest input lag
+
+Zero delay isn't possible: mouse, PC and screen each take a few milliseconds. The **Lowest input lag** card on the Tweaks page has a **Tick the input-lag tweaks** button that ticks the reversible tweaks that shorten the delay (High performance power plan, Game Mode, Game Bar capture off, windowed-game optimizations, mouse acceleration off). You still press Apply, and each can be undone. The Target FPS page lists each game's own low-delay settings (NVIDIA Reflex On + Boost, fullscreen, V-Sync off, and game-specific ones like VALORANT's Raw Input Buffer and Overwatch 2's Reduce Buffering), plus driver, monitor and mouse tips.
+
 ## Startup apps
 
 The Tweaks page lists everything that starts with Windows (the Run registry keys and the Startup folders). Ticking an app and pressing Apply sets the same "disabled" flag Task Manager's Startup tab uses (`…\Explorer\StartupApproved`), so nothing is deleted and Undo (or Task Manager) switches it back on. Security software and Riot Vanguard are shown but locked.

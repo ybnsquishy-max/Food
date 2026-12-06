@@ -202,6 +202,29 @@ class Plan:
     cap_fps: int = 0                  # the number to cap at
 
 
+# Lowest input lag: the in-game settings that cut the time between a click and it showing on screen.
+LOW_LAG: dict[str, list[str]] = {
+    "cs2": ["NVIDIA Reflex Low Latency: Enabled + Boost (Settings → Video → Advanced Video)",
+            "Display Mode: Fullscreen", "Wait for Vertical Sync: Disabled"],
+    "valorant": ["NVIDIA Reflex Low Latency: On + Boost (Settings → Video → Graphics Quality)",
+                 "Display Mode: Fullscreen", "V-Sync: Off",
+                 "Raw Input Buffer: On (Settings → General → Mouse)"],
+    "fortnite": ["NVIDIA Reflex Low Latency: On + Boost (Settings → Graphics)",
+                 "Window Mode: Fullscreen (Settings → Display)", "V-Sync: Off"],
+    "apex": ["NVIDIA Reflex: Enabled + Boost (Settings → Video)", "Display Mode: Full Screen", "V-Sync: Disabled"],
+    "overwatch": ["NVIDIA Reflex Low Latency: Enabled + Boost (Options → Video)", "Display Mode: Fullscreen",
+                  "V-Sync and Triple Buffering: Off", "Reduce Buffering: On",
+                  "High Precision Mouse Input: On (Options → Controls)"],
+}
+LOW_LAG_GENERAL = [
+    "With Reflex on, leave FPS unlimited or cap a few FPS under your refresh rate: both keep delay low. "
+    "A G-SYNC/FreeSync screen with a cap just under its refresh rate gives low delay without tearing.",
+    "Without Reflex (or on AMD): NVIDIA Control Panel → Low Latency Mode → Ultra; AMD Software → Radeon Anti-Lag → On.",
+    "Plug the monitor into the graphics card, not the motherboard, and check Windows shows its full refresh rate (the Scan warns you).",
+    "Mouse: set its polling rate to 1000 Hz or more in its own app. Wired, or a 'lightspeed'/2.4 GHz dongle, not Bluetooth.",
+    "On the Tweaks page, press \"Tick the input-lag tweaks\".",
+]
+
 UNLIMITED = 0          # target 0 = no FPS limit: as fast as the PC can go
 
 # How to switch the FPS limit off in each game (and the game's own ceiling, where it has one).

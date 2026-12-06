@@ -72,3 +72,17 @@ def test_unlimited_target_turns_every_limit_off():
 def test_unlimited_writes_no_limit_to_fortnite():
     from frameboost.fortnite import wanted_values
     assert wanted_values("competitive", 0)["FrameRateLimit"] == "0.000000"
+
+
+def test_every_game_has_low_lag_settings():
+    from frameboost.tips import GAMES, LOW_LAG
+    for g in GAMES:
+        assert any("Reflex" in line for line in LOW_LAG[g.key])
+        assert any("Fullscreen" in line or "Full Screen" in line for line in LOW_LAG[g.key])
+
+
+def test_low_lag_tweaks_exist_and_are_reversible():
+    from frameboost.tweaks import ALL_TWEAKS
+    ids = {t.id: t for t in ALL_TWEAKS}
+    for tid in ("power_plan", "game_mode", "game_dvr", "windowed_opt", "mouse_accel"):
+        assert ids[tid].reversible

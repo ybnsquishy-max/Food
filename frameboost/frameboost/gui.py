@@ -399,10 +399,45 @@ class TweaksPage(ctk.CTkFrame):
             self.summary.configure(text=f"Couldn't read settings: {statuses}", text_color=RED)
             statuses = {}
         self.summary.configure(text="Tick what you want, then press Apply selected.", text_color=MUTED)
-        for i, tweak in enumerate(eng.tweaks):
+        self._low_lag_card(statuses)
+        for i, tweak in enumerate(eng.tweaks, start=1):
             status, unavailable = statuses.get(tweak.id, (None, None))
             self._tweak_card(i, tweak, status, unavailable)
         self._startup_card([t for t in eng.extra if isinstance(t, StartupAppTweak)], statuses)
+
+    # Tweaks that shorten the delay between your input and the screen (all reversible).
+    LOW_LAG = {"power_plan": "the CPU stays at full speed instead of waking up from power saving",
+               "game_mode": "Windows gives the game priority and holds back updates and notifications",
+               "game_dvr": "no background recording competing with the game",
+               "windowed_opt": "borderless/windowed games get the same low-delay path as fullscreen",
+               "mouse_accel": "the same hand movement always moves your aim the same amount"}
+
+    def _low_lag_card(self, statuses: dict) -> None:
+        c = card(self.list)
+        c.grid(row=0, column=0, sticky="ew", padx=2, pady=(0, 10))
+        c.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(c, text="Lowest input lag", font=ctk.CTkFont(size=15, weight="bold")).grid(row=0, column=0, sticky="w", padx=16, pady=(12, 2))
+        ctk.CTkLabel(c, text="Zero delay isn't possible (mouse, PC and screen each take a few milliseconds), but these cut it as far as "
+                     "Windows settings can:\n" + "\n".join(f"•  {self.app.engine.get(k).name}: {why}" for k, why in self.LOW_LAG.items())
+                     + "\nFor the biggest cut, turn on NVIDIA Reflex in the game (see Target FPS & tips).",
+                     justify="left", anchor="w", wraplength=760, text_color=("#2A303A", "#C5CCD6")).grid(row=1, column=0, sticky="w", padx=16)
+        ctk.CTkButton(c, text="Tick the input-lag tweaks", width=210, command=lambda: self._tick_low_lag(statuses)).grid(
+            row=2, column=0, sticky="w", padx=16, pady=(10, 14))
+
+    def _tick_low_lag(self, statuses: dict) -> None:
+        ticked = 0
+        for tid in self.LOW_LAG:
+            status, unavailable = statuses.get(tid, (None, None))
+            if tid in self.checks and not unavailable and not (status and status.applied):
+                self.checks[tid].set(True)
+                ticked += 1
+        if "power_plan" in self.choices:
+            self.choices["power_plan"].set(self.app.engine.get("power_plan").options.get("high", self.choices["power_plan"].get()))
+        self.update_summary()
+        if not ticked:
+            self.summary.configure(text="All the input-lag tweaks are already in place on this PC.")
+        else:
+            self.summary.configure(text=f"{ticked} input-lag tweak{'s' if ticked != 1 else ''} ticked. Check them, then press Apply selected.")
 
     def _startup_card(self, items: list[StartupAppTweak], statuses: dict) -> None:
         c = card(self.list)
@@ -828,6 +863,10 @@ class TargetPage(ctk.CTkFrame):
                          font=ctk.CTkFont(weight="bold")).grid(row=i, column=1, sticky="w", pady=2)
             if note:
                 ctk.CTkLabel(c, text=note, anchor="w", text_color=MUTED, wraplength=360, justify="left").grid(row=i, column=2, sticky="w", padx=(8, 16))
+        ctk.CTkFrame(c, height=8, fg_color="transparent").grid(row=99, column=0)
+        c = block("Lowest input lag")
+        for i, line in enumerate(tips.LOW_LAG.get(g.key, []) + tips.LOW_LAG_GENERAL, start=1):
+            para(c, i, line, bullet="•")
         ctk.CTkFrame(c, height=8, fg_color="transparent").grid(row=99, column=0)
         if g.key == "fortnite":
             self._fortnite_card(block("Apply to Fortnite's settings file"), p)
