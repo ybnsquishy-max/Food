@@ -168,6 +168,14 @@ def self_test(apply_undo: bool, demo: bool) -> int:
             problems += _self_test_startup_and_launcher(registry, runner, engine, data, log)
         print("LOG:\n" + (data / "frameboost.log").read_text(encoding="utf-8"))
 
+    from frameboost import network
+    try:       # reads and pings only; cloud test machines often block pings, so only a crash counts as a problem
+        net = network.run_check(runner, count=5)
+        print(f"NETWORK {net.connection}  router={net.router and net.router.samples}  internet={net.internet and net.internet.samples}")
+        for f in net.findings:
+            print(f"NETWORK finding [{f.severity}]: {f.message}")
+    except Exception as exc:
+        problems.append(f"network check: {exc}")
     if not demo:
         from frameboost import updater
         try:

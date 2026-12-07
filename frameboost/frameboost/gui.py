@@ -14,7 +14,7 @@ import customtkinter as ctk
 from . import APP_NAME, __version__, updater
 from .backup import BackupError
 from . import launcher as gl
-from . import fortnite, tips
+from . import fortnite, network, tips
 from .scan import ScanResult, run_scan
 from .startup import StartupAppTweak, startup_tweaks
 from .tweaks import Tweak, TweakEngine
@@ -31,6 +31,7 @@ class App(ctk.CTk):
         ctk.set_appearance_mode("dark")
         self.engine, self.backup_error, self.log_path, self.demo = engine, backup_error, log_path, demo
         self.scan: ScanResult | None = None
+        self.network: Any = None                  # last Ping & network result
         self.settings_path = log_path.parent / "settings.json"
         self.settings = updater.load_settings(self.settings_path)
         self._jobs: "queue.Queue[Callable[[], None]]" = queue.Queue()
@@ -93,7 +94,7 @@ class App(ctk.CTk):
         ctk.CTkLabel(bar, text="Honest, reversible tweaks", text_color=MUTED).grid(row=1, column=0, padx=22, pady=(0, 22), sticky="w")
         self.nav: dict[str, ctk.CTkButton] = {}
         items = [("scan", "System scan"), ("tweaks", "Tweaks"), ("launcher", "Game launcher"),
-                 ("benchmark", "Benchmark"), ("tips", "Target FPS & tips"), ("log", "Change log")]
+                 ("benchmark", "Benchmark"), ("tips", "Target FPS & tips"), ("network", "Ping & network"), ("log", "Change log")]
         for i, (key, label) in enumerate(items):
             b = ctk.CTkButton(bar, text=label, anchor="w", height=38, corner_radius=8, fg_color="transparent",
                               text_color=("#1B1F27", "#DCE1E8"), hover_color=("#D5DAE1", "#1E242D"),
@@ -127,7 +128,7 @@ class App(ctk.CTk):
             if key in self.pages:
                 self.pages[key].destroy()
             self.pages[key] = {"scan": ScanPage, "tweaks": TweaksPage, "log": LogPage,
-                               "launcher": LauncherPage, "tips": TargetPage}.get(key, ComingSoonPage)(self.content, self, key)
+                               "launcher": LauncherPage, "tips": TargetPage, "network": NetworkPage}.get(key, ComingSoonPage)(self.content, self, key)
         self.pages[key].grid(row=0, column=0, sticky="nsew")
 
     # ------------------------------------------------------------------ updates
@@ -1031,6 +1032,113 @@ class TargetPage(ctk.CTkFrame):
         if not changes:
             return self.app.alert("Nothing to change", "This PC's Fortnite settings already match that profile.")
         self._fortnite_apply(tweak, changes, title="Apply this profile to Fortnite?")
+
+
+class NetworkPage(ctk.CTkFrame):
+    """Measure ping and find what adds to it. Only reads and pings; changes nothing."""
+
+    def __init__(self, master: Any, app: App, key: str) -> None:
+        super().__init__(master, fg_color="transparent")
+        self.app = app
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(2, weight=1)
+        heading(self, "Ping & network", "Zero ping isn't possible: ping is the time your data takes to reach the game's server and "
+                "back, and most of it is distance and your internet provider. What your PC and home network add on top (Wi-Fi, "
+                "lost packets, a VPN, downloads) can be fixed. This test finds it. It only measures; nothing is changed."
+                ).grid(row=0, column=0, sticky="w")
+        bar = ctk.CTkFrame(self, fg_color="transparent")
+        bar.grid(row=1, column=0, sticky="ew", pady=(12, 6))
+        bar.grid_columnconfigure(1, weight=1)
+        self.button = ctk.CTkButton(bar, text="Test my connection", width=170, command=self.run)
+        self.button.grid(row=0, column=0, sticky="w")
+        self.status = ctk.CTkLabel(bar, text="Takes about 10 seconds.", text_color=MUTED)
+        self.status.grid(row=0, column=1, sticky="w", padx=14)
+        self.body = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        self.body.grid(row=2, column=0, sticky="nsew")
+        self.body.grid_columnconfigure(0, weight=1)
+        self.render(getattr(app, "network", None))
+
+    def run(self) -> None:
+        if self.app.engine is None:
+            return
+        self.button.configure(state="disabled", text="Testing…")
+        self.status.configure(text="Pinging your router and the internet 20 times each…", text_color=MUTED)
+        self.app.in_background(lambda: network.run_check(self.app.engine.ctx.runner), self.done)
+
+    def done(self, result: Any) -> None:
+        self.button.configure(state="normal", text="Test again")
+        if isinstance(result, Exception):
+            self.status.configure(text=f"The test failed: {result}", text_color=RED)
+            return
+        self.app.network = result
+        self.app.engine.ctx.log.info("NETWORK  router %s ms, internet %s ms (%s%% lost), %s",
+                                     result.router.avg if result.router else "-", result.internet.avg if result.internet else "-",
+                                     f"{result.internet.loss_pct:.0f}" if result.internet else "-",
+                                     "Wi-Fi" if result.connection.wifi else "wired")
+        self.status.configure(text="Done. Nothing was changed.", text_color=MUTED)
+        self.render(result)
+
+    def render(self, r: Any) -> None:
+        for w in self.body.winfo_children():
+            w.destroy()
+        row = 0
+
+        def block(title: str) -> ctk.CTkFrame:
+            nonlocal row
+            c = card(self.body)
+            c.grid(row=row, column=0, sticky="ew", padx=2, pady=5)
+            c.grid_columnconfigure(1, weight=1)
+            ctk.CTkLabel(c, text=title, font=ctk.CTkFont(size=15, weight="bold")).grid(row=0, column=0, columnspan=3, sticky="w", padx=16, pady=(12, 4))
+            row += 1
+            return c
+
+        def line(c: Any, r_: int, text: str, color: Any = ("#2A303A", "#C5CCD6"), pad: int = 16) -> None:
+            ctk.CTkLabel(c, text=text, text_color=color, justify="left", anchor="w", wraplength=780).grid(
+                row=r_, column=0, columnspan=3, sticky="w", padx=pad, pady=1)
+
+        def end(c: Any) -> None:
+            ctk.CTkFrame(c, height=8, fg_color="transparent").grid(row=99, column=0)
+
+        if r is not None:
+            cn = r.connection
+            c = block("Results")
+            kind = "Wi-Fi" + (f" · {cn.band}" if cn.band else "") + (f" · signal {cn.signal}%" if cn.signal is not None else "") \
+                if cn.wifi else "Network cable (Ethernet)"
+            line(c, 1, f"Connection: {kind}" + (f"  ·  {cn.adapter}" if cn.adapter else "") + (f"  ·  {cn.link}" if cn.link else ""))
+            for i, (label, st) in enumerate((("Your router", r.router), ("The internet (nearest hub)", r.internet)), start=2):
+                if st is None:
+                    continue
+                ctk.CTkLabel(c, text=label, anchor="w").grid(row=i, column=0, sticky="w", padx=(16, 12), pady=2)
+                val = (f"{st.avg:g} ms average  ·  worst {st.worst} ms  ·  varies {st.jitter if st.jitter is not None else 0:g} ms  ·  "
+                       f"{st.loss_pct:.0f}% lost") if st.ok else "no answer"
+                ctk.CTkLabel(c, text=val, anchor="w", font=ctk.CTkFont(weight="bold")).grid(row=i, column=1, sticky="w", pady=2)
+            end(c)
+            c = block("What it found")
+            colors = {"warning": AMBER, "info": ("#2A303A", "#C5CCD6"), "good": GREEN}
+            n = 1
+            for f in r.findings:
+                line(c, n, ("✓ " if f.severity == "good" else "• ") + f.message, colors.get(f.severity))
+                n += 1
+                if f.fix:
+                    line(c, n, f"→ {f.fix}", MUTED, pad=32)
+                    n += 1
+            end(c)
+        c = block("Lower ping in each game: play on the nearest server")
+        for i, g in enumerate(tips.GAMES, start=1):
+            line(c, i, f"{g.name}: {tips.LOW_PING[g.key]}")
+        end(c)
+        c = block("What really lowers ping")
+        for i, t in enumerate([
+                "A network cable instead of Wi-Fi: steadier ping and no lost packets. If you must use Wi-Fi, use the 5 GHz "
+                "network and sit close to the router.",
+                "Pause downloads and streams on your network while you play (Steam and Epic downloads, Windows Update, cloud sync, "
+                "4K video on other devices). The Game launcher can close OneDrive and similar apps for you.",
+                "Turn off any VPN while gaming.",
+                "Restart the router now and then, and keep its firmware up to date.",
+                "Not included on purpose: \"ping booster\" registry tweaks (Nagle, network throttling, TCP settings). They don't lower "
+                "ping to game servers on modern Windows, and games use UDP anyway."], start=1):
+            line(c, i, f"• {t}")
+        end(c)
 
 
 class ComingSoonPage(ctk.CTkFrame):

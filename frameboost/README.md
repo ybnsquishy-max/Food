@@ -21,6 +21,7 @@ A free, open gaming optimizer for Windows 10 and 11 that only does things it can
 | Startup apps (switch off what starts with Windows, the same way Task Manager does) | ✅ |
 | Game launcher (close approved apps, High priority, high-performance GPU per game, reopen everything after) | ✅ |
 | Scan: refresh rate set below what the screen supports, RAM below its rated speed (XMP/EXPO), single-channel RAM, two-GPU laptops | ✅ |
+| Ping & network test (router and internet ping, spikes, packet loss, Wi-Fi band and signal, VPN) and nearest-server tips per game | ✅ |
 | Benchmark with PresentMon (average FPS, 1% lows, frame-time graph, history) | Next |
 | Fortnite: write the Target FPS settings into Fortnite's settings file (backed up, with Undo), and save/load a profile for your other PCs | ✅ |
 | Target FPS & tips: pick a game and an FPS target; get in-game settings matched to your graphics card, how to cap FPS, next steps and driver settings (NVIDIA/AMD/Intel) | ✅ |
@@ -89,6 +90,10 @@ Never closed: Windows' own processes, security software (Defender and others), a
 
 Zero delay isn't possible: mouse, PC and screen each take a few milliseconds. The **Lowest input lag** card on the Tweaks page has a **Tick the input-lag tweaks** button that ticks the reversible tweaks that shorten the delay (High performance power plan, Game Mode, Game Bar capture off, windowed-game optimizations, mouse acceleration off). You still press Apply, and each can be undone. The Target FPS page lists each game's own low-delay settings (NVIDIA Reflex On + Boost, fullscreen, V-Sync off, and game-specific ones like VALORANT's Raw Input Buffer and Overwatch 2's Reduce Buffering), plus driver, monitor and mouse tips.
 
+## Ping & network
+
+Zero ping isn't possible: ping is the time data takes to reach the game's server and back, and most of it is distance and the internet provider. **Test my connection** pings your router and a nearby internet server (Cloudflare's 1.1.1.1) 20 times each and reads how you're connected (cable or Wi-Fi, Wi-Fi band and signal, VPN). It tells you which part is adding delay: Wi-Fi, a 2.4 GHz network, a weak signal, lost packets, spikes from downloads, a VPN, or a slow internet line. It also shows how to pick the nearest server in each game. It only measures and changes nothing. "Ping booster" registry tweaks (Nagle, network throttling) are deliberately not included: they don't lower ping to game servers on modern Windows.
+
 ## Startup apps
 
 The Tweaks page lists everything that starts with Windows (the Run registry keys and the Startup folders). Ticking an app and pressing Apply sets the same "disabled" flag Task Manager's Startup tab uses (`…\Explorer\StartupApproved`), so nothing is deleted and Undo (or Task Manager) switches it back on. Security software and Riot Vanguard are shown but locked.
@@ -136,6 +141,7 @@ Windows only allows **one restore point every 24 hours**, and System Restore mus
 | `frameboost/launcher.py` | Game launcher |
 | `frameboost/startup.py` | Startup apps |
 | `frameboost/tips.py` | Target FPS plans and driver tips |
+| `frameboost/network.py` | Ping & network test |
 | `frameboost/fortnite.py` | Fortnite settings file and profiles |
 | `frameboost/updater.py` | Auto-update |
 

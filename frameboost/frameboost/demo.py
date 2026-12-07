@@ -54,6 +54,13 @@ class FakeWindows:
     launched: list[str] = field(default_factory=list)
     priority_set: list[str] = field(default_factory=list)
     _game_left: dict[str, int] = field(default_factory=dict)
+    # Ping & network: a laptop on 2.4 GHz Wi-Fi with a so-so signal, and a spiky connection
+    network: dict = field(default_factory=lambda: {
+        "gateway": "192.168.1.1", "adapter": "Intel(R) Wi-Fi 6 AX201 160MHz", "name": "Wi-Fi", "link": "144 Mbps", "medium": 9,
+        "wifi": "Name : Wi-Fi\nState : connected\nRadio type : 802.11n\nBand : 2.4 GHz\nChannel : 6\nSignal : 54%"})
+    pings: dict = field(default_factory=lambda: {
+        "192.168.1.1": [3, 2, 9, 2, 31, 3, 2, 4, 18, 2, 3, -1, 2, 6, 3, 2, 27, 3, 2, 3],
+        "1.1.1.1": [18, 17, 25, 18, 49, 19, 17, 22, 36, 18, 19, -1, 18, 24, 19, 18, 44, 19, 18, 20]})
 
     def run(self, args: list[str], timeout: float = 60) -> CommandResult:
         self.calls.append(args)
@@ -66,6 +73,11 @@ class FakeWindows:
             for marker in ("#FB_PROCS", "#FB_CLOSE", "#FB_RUNNING", "#FB_PRIORITY"):
                 if marker in script:
                     return self._process_cmd(marker, script)
+            if "#FB_NET" in script:
+                return CommandResult(0, json.dumps(self.network))
+            if "#FB_PING" in script:
+                host = script.split("#FB_PING", 1)[1].split()[0]
+                return CommandResult(0, ",".join(str(x) for x in self.pings.get(host, [-1] * 20)))
             if "Checkpoint-Computer" in script:
                 return self._restore_point()
             if "Win32_OperatingSystem" in script:

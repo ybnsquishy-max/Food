@@ -225,6 +225,16 @@ LOW_LAG_GENERAL = [
     "On the Tweaks page, press \"Tick the input-lag tweaks\".",
 ]
 
+# Lowest ping: each game's own server choice (distance to the server is most of your ping).
+LOW_PING: dict[str, str] = {
+    "cs2": "Settings → Game → Max Acceptable Matchmaking Ping: about 50, so matchmaking keeps you on nearby servers.",
+    "valorant": "Riot picks the closest server for ranked games. To watch your ping: Settings → Video → Stats → "
+                "Network Round Trip Time → Text Only.",
+    "fortnite": "Settings → Game → Matchmaking Region: pick the region with the lowest ping (shown next to each) instead of Auto.",
+    "apex": "On the title screen (or the lobby menu), open Data Center and pick the one with the lowest ping and 0% packet loss.",
+    "overwatch": "Battle.net app → the globe icon above the Play button: pick your nearest region.",
+}
+
 UNLIMITED = 0          # target 0 = no FPS limit: as fast as the PC can go
 
 # How to switch the FPS limit off in each game (and the game's own ceiling, where it has one).
