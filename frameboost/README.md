@@ -106,6 +106,8 @@ For the other games it only recommends. It never predicts an FPS number; measure
 
 ### Fortnite: apply the settings for you
 
+**One-click setup:** on the Fortnite tips, **Set up Fortnite for 240 FPS** (or whatever target you picked) does everything FrameBoost can in one go: the settings file changes below plus the input-lag tweaks. It lists every change and asks first, and all of it can be undone. A checklist underneath covers what only you can change (NVIDIA Reflex, NVIDIA Control Panel limits, XMP, Show FPS).
+
 On the Fortnite tips, **Apply to Fortnite** writes the settings into `%LOCALAPPDATA%\FortniteGame\Saved\Config\WindowsClient\GameUserSettings.ini` (or a file you pick with **Choose file…**). It shows every change (*now → after*) and asks first.
 
 - That's your own settings file, the same one Fortnite's Settings menu saves. FrameBoost doesn't touch Fortnite's program files, so Easy Anti-Cheat isn't involved.

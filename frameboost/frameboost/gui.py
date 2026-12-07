@@ -856,6 +856,8 @@ class TargetPage(ctk.CTkFrame):
             for i, w in enumerate(p.warnings, start=1):
                 para(c, i, w, bullet="•")
             ctk.CTkFrame(c, height=8, fg_color="transparent").grid(row=99, column=0)
+        if g.key == "fortnite":
+            self._one_click_card(block(f"One-click Fortnite setup for {'max FPS' if not target else f'{target} FPS'}"), p, target)
         c = block(f"Settings for {g.name}  ·  {'speed first' if p.preset == 'competitive' else 'balanced'}")
         para(c, 1, f"{p.reason}  Where: {g.where}.", MUTED)
         for i, (name, value, note) in enumerate(p.settings, start=2):
@@ -898,6 +900,80 @@ class TargetPage(ctk.CTkFrame):
 
 
     # ------------------------------------------------------------------ Fortnite's GameUserSettings.ini
+    def _one_click_card(self, c: Any, p: Any, target: int) -> None:
+        def text(r: int, t: str, color: Any = ("#2A303A", "#C5CCD6"), pad: int = 16) -> None:
+            ctk.CTkLabel(c, text=t, text_color=color, justify="left", anchor="w", wraplength=780).grid(
+                row=r, column=0, columnspan=3, sticky="w", padx=pad, pady=1)
+        text(1, "Does everything FrameBoost can, in one go: writes the settings below into Fortnite's settings file (FPS limit "
+                f"{'Unlimited' if not p.cap_fps else p.cap_fps}, Performance mode, V-Sync off) and applies the input-lag tweaks. "
+                "It shows the full list and asks first; everything is backed up and can be undone.")
+        ctk.CTkButton(c, text=f"Set up Fortnite for {'max FPS' if not target else f'{target} FPS'}", width=260, height=36,
+                      state="normal" if self.app.engine else "disabled",
+                      command=lambda: self._one_click(p)).grid(row=2, column=0, columnspan=3, sticky="w", padx=16, pady=(10, 8))
+        text(3, "Then do these yourself (FrameBoost can't change them):", pad=16)
+        steps = ["Close and reopen Fortnite.",
+                 "In Fortnite: NVIDIA Reflex Low Latency → On + Boost. Settings → Display → Show FPS → On, to see your real FPS.",
+                 "NVIDIA Control Panel → Manage 3D settings: Max Frame Rate → Off, Vertical sync → Off, "
+                 "Power management mode → Prefer maximum performance.",
+                 "Still short? Lower 3D Resolution to 85–90% in Fortnite.",
+                 "Is your RAM rated faster than it runs (see System scan)? Switch on XMP/EXPO in the BIOS.",
+                 "Before you play: Game launcher → pick Fortnite, so background apps are closed while you play."]
+        for i, st in enumerate(steps, start=4):
+            text(i, f"{i - 3}. {st}", pad=28)
+        text(20, "If the FPS counter sits at one exact number, something is still capping it (V-Sync, or your screen's refresh "
+                 "rate). If it moves around below your target, that's as fast as this PC runs Fortnite.", MUTED)
+        ctk.CTkFrame(c, height=8, fg_color="transparent").grid(row=99, column=0)
+
+    def _one_click(self, p: Any) -> None:
+        path = self._fortnite_path()
+        if path is None:
+            return self.app.alert("Fortnite's settings file wasn't found", "Start Fortnite once (it creates the file), close it, "
+                                  "then try again. Or use Choose file… in the Fortnite settings card below.")
+        eng = self.app.engine
+        ft = fortnite.FortniteSettingsTweak(path, fortnite.wanted_values(p.preset, p.cap_fps))
+
+        def work() -> Any:
+            changes = ft.preview()
+            todo = []
+            for tid in TweaksPage.LOW_LAG:
+                t = eng.get(tid)
+                if not t.available(eng.ctx) and not t.status(eng.ctx).applied:
+                    todo.append(t)
+            if not changes and not todo:
+                return "nothing"
+            lines = []
+            if changes:
+                lines.append("Fortnite's settings file:")
+                lines += [f"   • {n}: {a} → {b}" for n, a, b in changes]
+            if todo:
+                lines.append("Windows tweaks:")
+                lines += [f"   • {t.name}" for t in todo]
+            if not self.app.ask_from_worker("Set up Fortnite?", "\n".join(lines) + "\n\nClose Fortnite first. A System Restore "
+                                            "point is made first if this session hasn't made one, and every original setting "
+                                            "is saved so you can undo it."):
+                return None
+            selected: dict[str, str | None] = {t.id: ("high" if t.id == "power_plan" else None) for t in todo}
+            if changes:
+                eng.add([ft])
+                selected[ft.id] = None
+            ask = lambda msg: self.app.ask_from_worker("No restore point", msg + "\n\nFrameBoost's own backup still lets "  # noqa: E731
+                                                       "you undo everything. Continue without a new restore point?")
+            return eng.apply(selected, ask)
+
+        def done(result: Any) -> None:
+            if isinstance(result, Exception):
+                self.app.alert("Something went wrong", str(result))
+            elif result == "nothing":
+                self.app.alert("Already set up", "Fortnite's settings file and the input-lag tweaks are already set. "
+                               "Now do the steps in the list yourself.")
+            elif result:
+                ok = all(r.ok for r in result)
+                self.app.alert("Fortnite is set up" if ok else "Finished with problems",
+                               "\n".join(("✓ " if r.ok else "✗ ") + f"{self.app.describe(r.tweak_id)}: {r.message}" for r in result)
+                               + "\n\nNow do the steps in the list yourself, then start Fortnite.")
+            self.render()
+        self.app.in_background(work, done)
+
     def _fortnite_path(self) -> Path | None:
         chosen = self.app.settings.get("fortnite_ini")
         if chosen and not self.app.demo and Path(chosen).is_file():
