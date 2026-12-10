@@ -58,6 +58,8 @@ def main(argv: list[str] | None = None) -> int:
         demo_ini.parent.mkdir()
         demo_ini.write_text(SAMPLE_INI, encoding="utf-8")
         fortnite_ini = lambda: demo_ini                                # noqa: E731
+        from frameboost.cleaner import demo_categories
+        cleanup = demo_categories()                                    # sandbox files only
     else:
         from frameboost.system import WindowsRegistry
         data = data_dir()
@@ -69,6 +71,7 @@ def main(argv: list[str] | None = None) -> int:
         from frameboost.system import display_refresh_rates
         folders, rates = real_startup_folder_files, display_refresh_rates
         from frameboost.fortnite import default_path as fortnite_ini
+        from frameboost.cleaner import real_categories as cleanup
 
     log_path = data / "frameboost.log"
     log = setup_logging(log_path)
@@ -78,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
         backup = BackupStore(data / "backup.json", registry, log)
         engine = TweakEngine(TweakContext(registry, runner, backup, log, clean_targets=cleaner, apply_mouse=mouse,
                                           startup_folder_files=folders, refresh_rates=rates,
-                                          fortnite_ini=fortnite_ini))
+                                          fortnite_ini=fortnite_ini, cleanup_categories=cleanup))
     except BackupError as exc:
         log.error("BACKUP FILE PROBLEM  %s", exc)
         error = str(exc)
@@ -168,6 +171,19 @@ def self_test(apply_undo: bool, demo: bool) -> int:
             problems += _self_test_startup_and_launcher(registry, runner, engine, data, log)
         print("LOG:\n" + (data / "frameboost.log").read_text(encoding="utf-8"))
 
+    if not demo:
+        from frameboost import cleaner
+        try:       # sizes only: the self-test never deletes anything on the machine it runs on
+            for cat in cleaner.real_categories():
+                files, size = cleaner.measure(engine.ctx, cat)
+                print(f"CLEAN {cat.id}: {files} files, {size / 1e6:.1f} MB in {[str(f.path) for f in cat.folders]}")
+        except Exception as exc:
+            problems.append(f"clean sizes: {exc}")
+        from frameboost.pcprofile import build_profile
+        prof = build_profile(scan)
+        print("PROFILE", prof.cpu.family, "|", prof.gpu_label, "|", prof.headline)
+        for a in prof.advice:
+            print(f"PROFILE advice [{a.level}]: {a.title}")
     from frameboost import network
     try:       # reads and pings only; cloud test machines often block pings, so only a crash counts as a problem
         net = network.run_check(runner, count=5)

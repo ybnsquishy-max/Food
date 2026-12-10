@@ -19,7 +19,7 @@ TODAY = date(2026, 12, 4)
 def test_demo_scan_reads_everything_and_warns_about_plan_game_mode_startup():
     r = run_scan(FakeWindows(), demo_registry(), TODAY)
     assert not r.errors
-    assert r.power_plan == "Balanced" and r.game_mode_on is False and r.storage_type == "NVMe SSD"
+    assert r.power_plan == "Balanced" and r.game_mode_on is False and r.storage_type == "SSD"
     assert r.get("cpu", "name").startswith("AMD Ryzen") and r.get("ram", "total_gb") == 15.9
     text = " | ".join(w.message for w in r.warnings)
     assert "Balanced power plan" in text and "Game Mode is off" in text and "14 apps start" in text
@@ -64,3 +64,26 @@ def test_virtual_display_adapters_are_not_flagged():
             {"name": "Microsoft Remote Display Adapter", "driver_date": "2006-06-21"},
             {"name": "Parsec Virtual Display Adapter", "driver_date": "2021-03-01"}]
     assert find_warnings(ScanResult(raw={"gpus": gpus}), TODAY) == []
+
+
+def test_ram_rated_speed_from_part_numbers():
+    from frameboost.scan import rated_speed_from_parts as rated
+    assert rated([{"part": "CMK16GX4M2B3200C16"}, {"part": "CMK16GX4M2B3200C16"}]) == 3200
+    assert rated([{"part": "F4-3600C16D-16GVKC"}]) == 3600
+    assert rated([{"part": "KF436C17BBK2/16"}]) == 3600
+    assert rated([{"part": "KF560C36BBE-16"}]) == 6000
+    assert rated([{"part": "M378A1K43CB2-CTD"}]) is None             # plain OEM stick: unknown, don't guess
+    assert rated([{"part": "CMK16GX4M2B3200C16"}, {"part": "??"}]) is None
+
+
+def test_xmp_off_is_certain_when_part_number_says_so():
+    win = FakeWindows()
+    for m in win.scan["ram"]["modules"]:
+        m["part"] = "CMK16GX4M2B3200C16"
+    text = " | ".join(w.message for w in run_scan(win, demo_registry(), TODAY).warnings)
+    assert "rated for 3200 MHz" in text and "runs at 2666 MHz" in text
+
+
+def test_ram_at_rated_speed_gets_no_xmp_warning():
+    text = " | ".join(w.message for w in run_scan(FakeWindows(), demo_registry(), TODAY).warnings)   # 2666 kit at 2666
+    assert "XMP" not in text

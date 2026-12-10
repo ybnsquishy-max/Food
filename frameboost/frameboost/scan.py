@@ -7,6 +7,7 @@ easy to test.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Callable, Literal
@@ -30,25 +31,56 @@ $disks = @(Get-PhysicalDisk | ForEach-Object { [ordered]@{
     size_gb = [math]::Round($_.Size / 1GB); system = ("$($_.DeviceId)" -eq "$sysDiskNumber") } })
 $sysVol = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$($env:SystemDrive)'"
 $batt = Get-CimInstance Win32_Battery | Select-Object -First 1
+$bb = Get-CimInstance Win32_BaseBoard | Select-Object -First 1
+$bios = Get-CimInstance Win32_BIOS | Select-Object -First 1
+$vram = @{}
+Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' | ForEach-Object {
+  $p = Get-ItemProperty -Path $_.PSPath
+  $q = $p.'HardwareInformation.qwMemorySize'
+  if (-not $q -and $p.'HardwareInformation.MemorySize' -is [byte[]]) { $q = [BitConverter]::ToUInt32($p.'HardwareInformation.MemorySize', 0) }
+  elseif (-not $q) { $q = $p.'HardwareInformation.MemorySize' }
+  if ($p.DriverDesc -and $q) { $vram["$($p.DriverDesc)"] = [math]::Round([double]$q / 1GB, 1) }
+}
+function Txt($a) { if ($a) { (($a | Where-Object { $_ -ne 0 } | ForEach-Object { [char]$_ }) -join '').Trim() } else { '' } }
+$mons = @(Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID | ForEach-Object { [ordered]@{
+          name = (Txt $_.UserFriendlyName); maker = (Txt $_.ManufacturerName); year = $_.YearOfManufacture } })
+$vols = @(Get-Volume | Where-Object { $_.DriveLetter -and $_.Size -gt 0 } | Sort-Object DriveLetter | ForEach-Object { [ordered]@{
+          drive = "$($_.DriveLetter):"; label = $_.FileSystemLabel; fs = $_.FileSystem;
+          size_gb = [math]::Round($_.Size / 1GB, 1); free_gb = [math]::Round($_.SizeRemaining / 1GB, 1) } })
+$nets = @(Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | ForEach-Object { [ordered]@{
+          name = $_.Name; adapter = $_.InterfaceDescription; speed = "$($_.LinkSpeed)"; wifi = ([int]$_.NdisPhysicalMedium -eq 9) } })
+$mods = @(Get-CimInstance Win32_PhysicalMemory | ForEach-Object { [ordered]@{
+          slot = $_.DeviceLocator; capacity_gb = [math]::Round($_.Capacity / 1GB); rated_mhz = $_.Speed;
+          configured_mhz = $_.ConfiguredClockSpeed; maker = "$($_.Manufacturer)".Trim(); part = "$($_.PartNumber)".Trim() } })
 [ordered]@{
   os = [ordered]@{ caption = $os.Caption; version = $os.Version; build = [int]$os.BuildNumber;
-                   display_version = $cv.DisplayVersion; ubr = $cv.UBR }
+                   display_version = $cv.DisplayVersion; ubr = $cv.UBR; arch = $os.OSArchitecture;
+                   installed = (D $os.InstallDate); booted = (D $os.LastBootUpTime) }
   cpu = [ordered]@{ name = "$($cpu.Name)".Trim(); cores = $cpu.NumberOfCores; threads = $cpu.NumberOfLogicalProcessors;
-                    max_mhz = $cpu.MaxClockSpeed }
+                    max_mhz = $cpu.MaxClockSpeed; socket = $cpu.SocketDesignation; l2_kb = $cpu.L2CacheSize;
+                    l3_kb = $cpu.L3CacheSize; maker = $cpu.Manufacturer }
   ram = [ordered]@{ total_gb = [math]::Round($cs.TotalPhysicalMemory / 1GB, 1);
                     speed_mhz = (Get-CimInstance Win32_PhysicalMemory | Measure-Object -Property ConfiguredClockSpeed -Maximum).Maximum;
                     sticks = @(Get-CimInstance Win32_PhysicalMemory).Count;
-                    type = (Get-CimInstance Win32_PhysicalMemory | Select-Object -First 1).SMBIOSMemoryType }
+                    type = (Get-CimInstance Win32_PhysicalMemory | Select-Object -First 1).SMBIOSMemoryType;
+                    slots = (Get-CimInstance Win32_PhysicalMemoryArray | Measure-Object -Property MemoryDevices -Sum).Sum;
+                    modules = $mods }
   gpus = @(Get-CimInstance Win32_VideoController | ForEach-Object { [ordered]@{
            name = $_.Name; driver_version = $_.DriverVersion; driver_date = (D $_.DriverDate);
-           refresh_hz = $_.CurrentRefreshRate; resolution = "$($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution)" } })
+           refresh_hz = $_.CurrentRefreshRate; resolution = "$($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution)";
+           vram_gb = $vram["$($_.Name)"]; maker = $_.AdapterCompatibility } })
+  board = [ordered]@{ maker = "$($bb.Manufacturer)".Trim(); product = "$($bb.Product)".Trim(); bios = "$($bios.SMBIOSBIOSVersion)".Trim();
+                      bios_date = (D $bios.ReleaseDate) }
+  monitors = $mons
+  volumes = $vols
+  network = $nets
   disks = $disks
   system_free_gb = [math]::Round($sysVol.FreeSpace / 1GB, 1)
   system_size_gb = [math]::Round($sysVol.Size / 1GB, 1)
   battery = if ($batt) { [ordered]@{ present = $true; status = $batt.BatteryStatus; percent = $batt.EstimatedChargeRemaining } } else { [ordered]@{ present = $false } }
   startup_apps = @(Get-CimInstance Win32_StartupCommand).Count
   model = "$($cs.Manufacturer) $($cs.Model)".Trim()
-} | ConvertTo-Json -Depth 4 -Compress
+} | ConvertTo-Json -Depth 5 -Compress
 """
 
 
@@ -135,6 +167,28 @@ def run_scan(runner: Runner, registry: Registry, today: date | None = None,
     return result
 
 
+_SPEEDS = (2133, 2400, 2666, 2933, 3000, 3200, 3333, 3466, 3600, 3733, 3866, 4000, 4133, 4266, 4400, 4600, 4800,
+           5200, 5600, 6000, 6200, 6400, 6600, 6800, 7200, 7600, 8000)
+
+
+def rated_speed_from_parts(modules: list[dict]) -> int | None:
+    """Most RAM kits put their rated (XMP/EXPO) speed in the part number: Corsair CMK16GX4M2B3200C16, G.Skill
+    F4-3600C16D-16GVKC, Kingston KF436C17BBK2 (436 = 3600). Returns the slowest stick's rating, or None if unknown."""
+    found = []
+    for m in modules:
+        part = str(m.get("part") or "").upper()
+        hit = next((sp for sp in _SPEEDS if str(sp) in part), None)
+        if hit is None:
+            k = re.search(r"^KF[45](\d\d)C", part)         # Kingston Fury: KF436C17 = DDR4-3600, KF560C36 = DDR5-6000
+            if k:
+                guess = int(k.group(1)) * 100
+                hit = next((sp for sp in _SPEEDS if abs(sp - guess) <= 70), None)
+        if hit is None:
+            return None                   # one unknown stick: don't guess
+        found.append(hit)
+    return min(found) if found else None
+
+
 def find_warnings(r: ScanResult, today: date) -> list[Warning_]:
     w: list[Warning_] = []
     from .tweaks import PowerScheme
@@ -173,7 +227,14 @@ def find_warnings(r: ScanResult, today: date) -> list[Warning_]:
         # Gaming PCs' DDR4 runs at 2133 or more and DDR5 at 4800 or more, so a number well below that is the half value.
         if speed < (2000 if mtype == 26 else 4000):
             speed *= 2
-    if isinstance(speed, int) and speed > 0 and ((mtype == 26 and speed <= 2666) or (mtype == 34 and speed <= 4800)):
+    rated = rated_speed_from_parts(ram.get("modules") or [])
+    if isinstance(speed, int) and rated and rated > speed + 50 and mtype in (26, 34):
+        kind = "DDR4" if mtype == 26 else "DDR5"
+        w.append(Warning_("warning", f"Your {kind} RAM is rated for {rated} MHz (it says so in its part number) but runs at "
+                                     f"{speed} MHz, because its XMP/EXPO profile is off. Switching it on is free and is one of "
+                                     "the biggest FPS gains there is, especially on AMD Ryzen.",
+                          "Restart → press Del or F2 → find XMP / EXPO / DOCP / A-XMP → Profile 1 → save and exit (F10)"))
+    elif isinstance(speed, int) and not rated and speed > 0 and ((mtype == 26 and speed <= 2666) or (mtype == 34 and speed <= 4800)):
         kind = "DDR4" if mtype == 26 else "DDR5"
         typical = "3200–3600" if mtype == 26 else "6000"
         w.append(Warning_("info", f"Your {kind} RAM is running at {speed} MHz (Task Manager → Performance → Memory shows the same "

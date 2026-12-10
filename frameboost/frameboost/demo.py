@@ -13,18 +13,29 @@ from typing import Callable
 from .system import CommandResult, MemoryRegistry, RegValue
 from .tweaks import BALANCED, HIGH_PERFORMANCE, POWER_SAVER, ULTIMATE_PERFORMANCE
 
-DEMO_SCAN = {
-    "os": {"caption": "Microsoft Windows 11 Home", "version": "10.0.26100", "build": 26100, "display_version": "24H2", "ubr": 2605},
-    "cpu": {"name": "AMD Ryzen 5 5600X 6-Core Processor", "cores": 6, "threads": 12, "max_mhz": 3701},
-    "ram": {"total_gb": 15.9, "speed_mhz": 2133, "sticks": 2, "type": 26},
-    "gpus": [{"name": "NVIDIA GeForce RTX 3060", "driver_version": "32.0.15.6094", "driver_date": "2026-10-15",
-              "refresh_hz": 144, "resolution": "1920x1080"}],
-    "disks": [{"name": "Samsung SSD 970 EVO Plus 1TB", "media": "SSD", "bus": "NVMe", "size_gb": 932, "system": True},
+DEMO_SCAN = {    # a PC like the owner's: Ryzen 5 2600, RTX 2070, 16 GB DDR4
+    "os": {"caption": "Microsoft Windows 11 Home", "version": "10.0.26100", "build": 26100, "display_version": "24H2", "ubr": 2605,
+           "arch": "64-bit", "installed": "2024-03-02", "booted": "2026-12-09"},
+    "cpu": {"name": "AMD Ryzen 5 2600 Six-Core Processor", "cores": 6, "threads": 12, "max_mhz": 3400, "socket": "AM4",
+            "l2_kb": 3072, "l3_kb": 16384, "maker": "AuthenticAMD"},
+    "ram": {"total_gb": 15.9, "speed_mhz": 1333, "sticks": 2, "type": 26, "slots": 4,
+            "modules": [{"slot": "DIMM 1", "capacity_gb": 8, "rated_mhz": 2666, "configured_mhz": 1333, "maker": "Corsair",
+                         "part": "CMK16GX4M2A2666C16"},
+                        {"slot": "DIMM 3", "capacity_gb": 8, "rated_mhz": 2666, "configured_mhz": 1333, "maker": "Corsair",
+                         "part": "CMK16GX4M2A2666C16"}]},
+    "gpus": [{"name": "NVIDIA GeForce RTX 2070", "driver_version": "32.0.15.6094", "driver_date": "2026-10-15",
+              "refresh_hz": 144, "resolution": "1920x1080", "vram_gb": 8.0, "maker": "NVIDIA"}],
+    "board": {"maker": "ASUSTeK COMPUTER INC.", "product": "PRIME B450M-A", "bios": "3211", "bios_date": "2021-08-11"},
+    "monitors": [{"name": "VG248QG", "maker": "AUS", "year": 2020}],
+    "volumes": [{"drive": "C:", "label": "", "fs": "NTFS", "size_gb": 465.1, "free_gb": 92.4},
+                {"drive": "D:", "label": "Games", "fs": "NTFS", "size_gb": 1863.0, "free_gb": 611.8}],
+    "network": [{"name": "Ethernet", "adapter": "Realtek PCIe GbE Family Controller", "speed": "1 Gbps", "wifi": False}],
+    "disks": [{"name": "Samsung SSD 860 EVO 500GB", "media": "SSD", "bus": "SATA", "size_gb": 466, "system": True},
               {"name": "ST2000DM008-2FR102", "media": "HDD", "bus": "SATA", "size_gb": 1863, "system": False}],
-    "system_free_gb": 212.4, "system_size_gb": 930.6,
+    "system_free_gb": 92.4, "system_size_gb": 465.1,
     "battery": {"present": False},
     "startup_apps": 14,
-    "model": "Micro-Star International MS-7C56",
+    "model": "System manufacturer System Product Name",
 }
 
 
@@ -54,6 +65,9 @@ class FakeWindows:
     launched: list[str] = field(default_factory=list)
     priority_set: list[str] = field(default_factory=list)
     _game_left: dict[str, int] = field(default_factory=dict)
+    hibernate: bool = True
+    recycle: tuple[int, int] = (37, 1_240_000_000)          # items, bytes in the Recycle Bin
+    do_cache: tuple[int, int] = (12, 2_300_000_000)         # Delivery Optimization cache
     # Ping & network: a laptop on 2.4 GHz Wi-Fi with a so-so signal, and a spiky connection
     network: dict = field(default_factory=lambda: {
         "gateway": "192.168.1.1", "adapter": "Intel(R) Wi-Fi 6 AX201 160MHz", "name": "Wi-Fi", "link": "144 Mbps", "medium": 9,
@@ -73,6 +87,16 @@ class FakeWindows:
             for marker in ("#FB_PROCS", "#FB_CLOSE", "#FB_RUNNING", "#FB_PRIORITY"):
                 if marker in script:
                     return self._process_cmd(marker, script)
+            for marker in ("#FB_RECYCLE_SIZE", "#FB_DO_SIZE"):
+                if marker in script:
+                    n, b = self.recycle if "RECYCLE" in marker else self.do_cache
+                    return CommandResult(0, f"{n},{b}")
+            if "#FB_RECYCLE_CLEAR" in script:
+                self.recycle = (0, 0)
+                return CommandResult(0, "ok")
+            if "#FB_DO_CLEAR" in script:
+                self.do_cache = (0, 0)
+                return CommandResult(0, "ok")
             if "#FB_NET" in script:
                 return CommandResult(0, json.dumps(self.network))
             if "#FB_PING" in script:
@@ -141,6 +165,9 @@ class FakeWindows:
             new = f"0000000{self._dup}-1111-2222-3333-444444444444"
             self.schemes[new] = names.get(rest[0], "Copy")
             return CommandResult(0, f"Power Scheme GUID: {new}  ({self.schemes[new]})")
+        if cmd in ("/hibernate", "/h"):
+            self.hibernate = rest[0].lower() == "on"
+            return CommandResult(0, "")
         if cmd == "/delete":
             if rest[0] == self.active:
                 return CommandResult(1, "", "can't delete the active scheme")
@@ -162,6 +189,7 @@ def demo_registry() -> MemoryRegistry:
     return MemoryRegistry({
         ("HKCU", r"Software\Microsoft\GameBar", "AutoGameModeEnabled"): RegValue(0, "REG_DWORD"),
         ("HKLM", r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber"): RegValue("26100", "REG_SZ"),
+        ("HKLM", r"SYSTEM\CurrentControlSet\Control\Power", "HibernateEnabled"): RegValue(1, "REG_DWORD"),
         ("HKCU", r"Control Panel\Mouse", "MouseSpeed"): RegValue("1", "REG_SZ"),
         ("HKCU", r"Control Panel\Mouse", "MouseThreshold1"): RegValue("6", "REG_SZ"),
         ("HKCU", r"Control Panel\Mouse", "MouseThreshold2"): RegValue("10", "REG_SZ"),

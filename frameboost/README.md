@@ -24,6 +24,10 @@ A free, open gaming optimizer for Windows 10 and 11 that only does things it can
 | Ping & network test (router and internet ping, spikes, packet loss, Wi-Fi band and signal, VPN) and nearest-server tips per game | ✅ |
 | Benchmark with PresentMon (average FPS, 1% lows, frame-time graph, history) | Next |
 | Fortnite: write the Target FPS settings into Fortnite's settings file (backed up, with Undo), and save/load a profile for your other PCs | ✅ |
+| My PC dashboard: what limits this PC's FPS, how many of the tweaks picked for it are in place, and what actually helps (RAM, chipset driver, upgrades) | ✅ |
+| PC specs: processor, graphics card and its memory, RAM sticks and their rated speed, motherboard and BIOS, drives and free space, screens, Windows, network | ✅ |
+| 58 tweaks in 7 categories, each with a one-line description, a risk level and an honest "what you'll notice" label | ✅ |
+| Clean system: measure and delete temp files, crash dumps, error reports, old logs, caches, Recycle Bin, Delivery Optimization cache | ✅ |
 | Target FPS & tips: pick a game and an FPS target; get in-game settings matched to your graphics card, how to cap FPS, next steps and driver settings (NVIDIA/AMD/Intel) | ✅ |
 
 ## Download
@@ -71,7 +75,103 @@ This installs the build tools into `.venv`, runs the tests, and creates `dist\Fr
 | **Turn off mouse acceleration** (safe, instant) | `HKCU\Control Panel\Mouse` → `MouseSpeed`, `MouseThreshold1`, `MouseThreshold2` = "0", applied live with `SystemParametersInfo`. | Restores and re-applies the old values live. |
 | **Clean temporary files** (safe, **can't be undone**) | Deletes files older than a day from `%TEMP%` and `C:\Windows\Temp`; optionally everything in the DirectX/NVIDIA/AMD/Intel shader caches. Skips files in use, never follows links. Doesn't raise FPS; shader caches rebuild (brief stutter). | Not reversible (files are deleted). The restore point doesn't bring back deleted files either. |
 
+### The other 50 tweaks
+
+Each one sets plain Windows settings (the same ones in the Settings app, Group Policy or Explorer options). Before a value is changed its original is saved, and Undo puts it back exactly, or deletes it if it wasn't there. Tweaks that only apply to Windows 10 or 11, or need an app (Chrome) that isn't installed, are greyed out.
+
+**Performance**
+
+| Tweak | What it's for | What changes |
+|---|---|---|
+| **Turn off power throttling** (safe) | Stops Windows slowing down background apps (Discord, OBS, music) to save power. | `HKLM\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling\PowerThrottlingOff` = 1 |
+| **Turn off transparency effects** (safe) | Solid taskbar and Start menu instead of see-through blur. | `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\EnableTransparency` = 0 |
+| **Faster menus** (safe) | Menus open after 0.1 s instead of 0.4 s. | `HKCU\Control Panel\Desktop\MenuShowDelay` = '100' |
+
+**Gaming**
+
+| Tweak | What it's for | What changes |
+|---|---|---|
+| **Variable refresh rate for windowed games** (safe) | Lets G-SYNC/FreeSync work in borderless games that don't support it themselves. | Adds `VRROptimizeEnable=1;` to `DirectXUserGlobalSettings` (other settings in that value are kept) |
+| **Turn off Game Bar tips** (safe) | No Game Bar tip pop-up when a game starts. | `HKCU\Software\Microsoft\GameBar\ShowStartupPanel` = 0 |
+| **Controller Xbox button doesn't open Game Bar** (safe) | Pressing the Xbox button on a controller no longer opens Game Bar mid-game. | `HKCU\Software\Microsoft\GameBar\UseNexusForGameBarEnabled` = 0 |
+| **Turn off pop-up notifications** (safe) | No notification banners popping up over your game. | `HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications\ToastEnabled` = 0 |
+
+**Input**
+
+| Tweak | What it's for | What changes |
+|---|---|---|
+| **Turn off the Sticky Keys shortcut** (safe) | Pressing Shift 5 times no longer pops up Sticky Keys and kicks you out of the game. | `HKCU\Control Panel\Accessibility\StickyKeys\Flags` = '506' |
+| **Turn off the Filter Keys shortcut** (safe) | Holding right Shift for 8 seconds no longer turns on Filter Keys. | `HKCU\Control Panel\Accessibility\Keyboard Response\Flags` = '122' |
+| **Turn off the Toggle Keys shortcut** (safe) | Holding Num Lock for 5 seconds no longer turns on Toggle Keys. | `HKCU\Control Panel\Accessibility\ToggleKeys\Flags` = '58' |
+| **Turn off the Narrator shortcut** (safe) | Win+Ctrl+Enter no longer starts Narrator by accident. | `HKCU\Software\Microsoft\Narrator\NoRoam\WinEnterLaunchEnabled` = 0 |
+| **Turn off the keyboard-layout hotkeys** (safe) | Alt+Shift / Ctrl+Shift no longer switch keyboard language mid-game. | `HKCU\Keyboard Layout\Toggle\Hotkey` = '3'<br>`HKCU\Keyboard Layout\Toggle\Language Hotkey` = '3'<br>`HKCU\Keyboard Layout\Toggle\Layout Hotkey` = '3' |
+| **Fastest key repeat** (safe) | Held keys start repeating sooner and repeat at full speed. | `HKCU\Control Panel\Keyboard\KeyboardDelay` = '0'<br>`HKCU\Control Panel\Keyboard\KeyboardSpeed` = '31' |
+
+**Background**
+
+| Tweak | What it's for | What changes |
+|---|---|---|
+| **Stop apps running in the background** (safe) | Store apps can't keep running in the background when you're not using them. | `HKCU\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications\GlobalUserDisabled` = 1 |
+| **Stop Microsoft Edge running in the background** (safe) | Edge fully closes when you close it, instead of staying loaded. | `HKLM\SOFTWARE\Policies\Microsoft\Edge\StartupBoostEnabled` = 0<br>`HKLM\SOFTWARE\Policies\Microsoft\Edge\BackgroundModeEnabled` = 0 |
+| **Stop Google Chrome running in the background** (safe) | Chrome fully closes when you close it. | `HKLM\SOFTWARE\Policies\Google\Chrome\BackgroundModeEnabled` = 0 |
+| **Don't auto-update Store apps** (safe) | Microsoft Store apps stop downloading updates in the background mid-game. | `HKLM\SOFTWARE\Policies\Microsoft\WindowsStore\AutoDownload` = 2 |
+| **Don't upload updates to other PCs** (safe) | Your PC stops sharing Windows updates with strangers' PCs over the internet. | `HKLM\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization\DODownloadMode` = 0 |
+| **Turn off Widgets** (safe) | Removes the news/weather Widgets board and its background updates. | `HKLM\SOFTWARE\Policies\Microsoft\Dsh\AllowNewsAndInterests` = 0 |
+| **Turn off News and interests** (safe) | Removes the weather/news button from the Windows 10 taskbar. | `HKCU\Software\Microsoft\Windows\CurrentVersion\Feeds\ShellFeedsTaskbarViewMode` = 2 |
+| **Turn off Copilot in Windows** (safe) | Hides the built-in Windows Copilot sidebar. | `HKCU\Software\Policies\Microsoft\Windows\WindowsCopilot\TurnOffWindowsCopilot` = 1 |
+| **No web results in Start search** (safe) | Start menu search only searches your PC, not Bing. | `HKCU\Software\Policies\Microsoft\Windows\Explorer\DisableSearchBoxSuggestions` = 1 |
+| **Turn off search highlights** (safe) | No daily pictures and trending topics in the search box. | `HKCU\Software\Microsoft\Windows\CurrentVersion\SearchSettings\IsDynamicSearchBoxEnabled` = 0 |
+| **Turn off Windows tips** (safe) | No "tips, tricks and suggestions" notifications. | `HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\SubscribedContent-338389Enabled` = 0 |
+| **No suggestions in the Settings app** (safe) | Settings stops showing suggested content and offers. | `HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\SubscribedContent-338393Enabled` = 0<br>`HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\SubscribedContent-353694Enabled` = 0<br>`HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\SubscribedContent-353696Enabled` = 0 |
+| **No app suggestions in Start** (safe) | Start menu stops suggesting apps to install. | `HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\SystemPaneSuggestionsEnabled` = 0<br>`HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\SubscribedContent-338388Enabled` = 0 |
+| **Stop Windows installing promoted apps** (safe) | Windows stops quietly installing suggested apps and games. | `HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\SilentInstalledAppsEnabled` = 0 |
+| **No tips on the lock screen** (safe) | No fun facts, tips and ads on the lock screen. | `HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\RotatingLockScreenOverlayEnabled` = 0<br>`HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\SubscribedContent-338387Enabled` = 0 |
+| **No "welcome" screens after updates** (safe) | Skips the full-screen "what's new" page after Windows updates. | `HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\SubscribedContent-310093Enabled` = 0 |
+| **No "finish setting up your device" nag** (safe) | Stops the full-screen reminders to set up OneDrive, Microsoft 365 and more. | `HKCU\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement\ScoobeSystemSettingEnabled` = 0 |
+| **No OneDrive ads in File Explorer** (safe) | File Explorer stops showing OneDrive and Microsoft 365 offers. | `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\ShowSyncProviderNotifications` = 0 |
+| **No recommendations in Start** (safe) | Start stops recommending tips, shortcuts and new apps. | `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\Start_IrisRecommendations` = 0 |
+
+**Privacy**
+
+| Tweak | What it's for | What changes |
+|---|---|---|
+| **Turn off the advertising ID** (safe) | Apps can't use an ID to show you personalised ads. | `HKCU\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo\Enabled` = 0 |
+| **Turn off tailored experiences** (safe) | Microsoft stops using your diagnostic data for tips and ads. | `HKCU\Software\Microsoft\Windows\CurrentVersion\Privacy\TailoredExperiencesWithDiagnosticDataEnabled` = 0 |
+| **Send only required diagnostic data** (safe) | Windows sends Microsoft only the required diagnostic data, not the optional extras. | `HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection\AllowTelemetry` = 1 |
+| **Turn off activity history** (safe) | Windows stops recording which apps and files you use. | `HKLM\SOFTWARE\Policies\Microsoft\Windows\System\PublishUserActivities` = 0<br>`HKLM\SOFTWARE\Policies\Microsoft\Windows\System\UploadUserActivities` = 0 |
+| **No feedback requests** (safe) | Windows stops asking you to rate it. | `HKCU\Software\Microsoft\Siuf\Rules\NumberOfSIUFInPeriod` = 0 |
+| **Turn off typing personalisation** (safe) | Windows stops collecting what you type and write to build a dictionary. | `HKCU\Software\Microsoft\InputPersonalization\RestrictImplicitInkCollection` = 1<br>`HKCU\Software\Microsoft\InputPersonalization\RestrictImplicitTextCollection` = 1<br>`HKCU\Software\Microsoft\InputPersonalization\TrainedDataStore\HarvestContacts` = 0 |
+| **Turn off online speech recognition** (safe) | Your voice isn't sent to Microsoft for recognition. | `HKCU\Software\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy\HasAccepted` = 0 |
+| **Don't track app launches** (safe) | Start and search stop ranking apps by how often you open them. | `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\Start_TrackProgs` = 0 |
+| **Don't show recent files in Start and jump lists** (safe) | Start and taskbar jump lists stop listing files you opened recently. | `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\Start_TrackDocs` = 0 |
+| **Turn off Remote Assistance** (safe) | Nobody can be invited to see and control this PC through Remote Assistance. | `HKLM\SYSTEM\CurrentControlSet\Control\Remote Assistance\fAllowToGetHelp` = 0 |
+
+**Windows**
+
+| Tweak | What it's for | What changes |
+|---|---|---|
+| **Show file extensions** (safe) | See the real file type (game.exe vs game.exe.txt), also safer. | `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\HideFileExt` = 0 |
+| **Open File Explorer to This PC** (safe) | File Explorer opens on your drives instead of Home/Quick access. | `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\LaunchTo` = 1 |
+| **Add "End task" to the taskbar** (safe) | Right-click a frozen game on the taskbar to close it instantly. | `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings\TaskbarEndTask` = 1 |
+| **Turn off title bar window shake** (safe) | Shaking a window no longer minimises every other window. | `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\DisallowShaking` = 1 |
+| **Turn off AutoPlay** (safe) | Nothing opens by itself when you plug in a USB stick or phone. | `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers\DisableAutoplay` = 1 |
+| **Faster hover pop-ups** (safe) | Tooltips and taskbar previews appear sooner when you hover. | `HKCU\Control Panel\Mouse\MouseHoverTime` = '100' |
+
+**Cleanup**
+
+| Tweak | What it's for | What changes |
+|---|---|---|
+| **Turn on Storage Sense** (safe) | Windows empties temp files and the old Recycle Bin by itself when space runs low. | `HKCU\Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy\01` = 1 |
+| **Turn off hibernation** (safe) | Deletes the hibernation file, which is as big as your RAM (16 GB on 16 GB PCs). | `HKLM\SYSTEM\CurrentControlSet\Control\Power\HibernateEnabled` = 0<br>runs `powercfg /hibernate off` (Undo runs `/hibernate on`) |
+
+
 Deliberately **not** included: "network throttling", Nagle, CPU priority/"Win32PrioritySeparation", timer-resolution and similar registry tricks found in many optimizers. They have no measurable benefit on modern Windows, and some interfere with anti-cheat.
+
+## My PC, PC specs and Clean system
+
+- **My PC** reads this PC and says plainly what limits its frame rate. On a Ryzen 5 2600 with an RTX 2070, for example, the graphics card is much faster than the processor, so in fast competitive games the processor is the limit: it recommends the tweaks that take work off the CPU, the AMD chipset driver, faster RAM with XMP, and (the biggest step) a Ryzen 5000 processor on the same AM4 board.
+- **PC specs** shows exact hardware: model, generation, cores, cache and socket; graphics card, its memory and driver; each RAM stick with its part number (from which the rated speed is worked out, so FrameBoost can tell for sure if XMP/EXPO is off); motherboard and BIOS; drives and free space; screens; Windows version; network adapters. **Copy specs** puts it all on the clipboard.
+- **Clean system** measures first and shows the size of each place, then deletes only what you tick. It only looks in known junk folders (temp files older than a day, thumbnail cache, crash dumps, error reports, game/launcher logs, browser and shader caches, Recycle Bin, Delivery Optimization cache), never follows links, skips files in use, and won't clean a browser's cache while that browser is open. It frees disk space; it doesn't raise FPS by itself.
 
 ## Game launcher
 
@@ -135,6 +235,9 @@ Windows only allows **one restore point every 24 hours**, and System Restore mus
 | `FrameBoost.py` | Entry point: admin rights, logging, starts the window |
 | `frameboost/scan.py` | System scan and warnings |
 | `frameboost/tweaks.py` | The tweaks and the engine that applies and undoes them |
+| `frameboost/more_tweaks.py` | The other 50 tweaks (registry settings by category) |
+| `frameboost/pcprofile.py` | Works out what limits this PC and which tweaks and advice fit it |
+| `frameboost/cleaner.py` | Clean system (measure and delete junk files) |
 | `frameboost/backup.py` | Backup file, Undo, and System Restore points |
 | `frameboost/gui.py` | The CustomTkinter window |
 | `frameboost/system.py` | The only code that touches the registry or runs commands (with in-memory stand-ins for tests) |

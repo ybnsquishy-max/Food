@@ -45,6 +45,7 @@ class TweakContext:
     startup_folder_files: "Callable[[], list[tuple[str, str]]] | None" = None        # list the Startup folders
     refresh_rates: "Callable[[], tuple[int, int] | None] | None" = None              # read the display's refresh rates
     fortnite_ini: "Callable[[], Path | None] | None" = None                          # find Fortnite's settings file
+    cleanup_categories: "Callable[[], list[Any]] | None" = None                     # Clean system: folders it may clean
 
 
 class Tweak(ABC):
@@ -56,6 +57,9 @@ class Tweak(ABC):
     options: dict[str, str] = {}                     # value -> label, for tweaks with a choice
     default_option: str | None = None
     reversible: bool = True                          # False only for deleting temp files
+    category: str = "Performance"                    # tab on the Tweaks page
+    brief: str = ""                                  # one line, always shown
+    effect: str = ""                                 # honest label: what you'll actually notice
 
     def available(self, ctx: TweakContext) -> str | None:
         """None if this tweak can be used on this PC, otherwise the reason it can't."""
@@ -122,6 +126,9 @@ class RegistryTweak(Tweak):
 
 class GameModeTweak(RegistryTweak):
     id = "game_mode"
+    category = "Gaming"
+    brief = "Lets Windows put your game first and hold back updates while you play."
+    effect = "Fewer stutters"
     name = "Turn on Game Mode"
     what_it_does = ("Turns on Windows Game Mode, which gives the game you're playing priority over background "
                     "work such as Windows Update installs and driver installs. It's on by default in Windows 10 "
@@ -173,6 +180,9 @@ def is_performance_plan(s: PowerScheme, created: str | None = None) -> bool:
 
 class PowerPlanTweak(Tweak):
     id = "power_plan"
+    category = "Performance"
+    brief = "Keeps the CPU at full speed instead of saving power between frames."
+    effect = "Steadier FPS"
     name = "High performance power plan"
     what_it_does = ("Switches Windows to the High Performance (or Ultimate Performance) power plan, so the CPU "
                     "doesn't slow itself down to save power while you play. Your PC uses more electricity and "
@@ -240,6 +250,9 @@ class PowerPlanTweak(Tweak):
 
 class GameDVRTweak(RegistryTweak):
     id = "game_dvr"
+    category = "Gaming"
+    brief = "Stops Game Bar secretly recording your gameplay in the background."
+    effect = "More FPS"
     name = "Turn off Game Bar background capture"
     what_it_does = ("Stops Xbox Game Bar from recording gameplay in the background (Game DVR / \"Record what happened\"). "
                     "That recording costs GPU and disk time while you play; switching it off can recover a few FPS and "
@@ -256,15 +269,13 @@ class GameDVRTweak(RegistryTweak):
         return "Background capture off" if applied else "Background capture allowed"
 
 
-class WindowedOptimizationsTweak(Tweak):
-    id = "windowed_opt"
-    name = "Optimizations for windowed games"
-    what_it_does = ("Turns on Windows 11's \"Optimizations for windowed games\", which lets DirectX 10/11 games in borderless or "
-                    "windowed mode use the same fast presentation path as full screen: lower input lag and often smoother frame "
-                    "pacing. Games already in exclusive full screen aren't affected.")
-    risk: Risk = "safe"
+class DxGlobalSettingTweak(Tweak):
+    """One entry inside DirectXUserGlobalSettings ("Key=1;Other=0;"). Several tweaks share that one registry value,
+    so each one backs up and restores only its own entry, keeping the others as they are."""
     HIVE, PATH, NAME = "HKCU", r"Software\Microsoft\DirectX\UserGpuPreferences", "DirectXUserGlobalSettings"
-    KEY = "SwapEffectUpgradeEnable"
+    KEY = ""
+    MIN_BUILD = 0
+    BUILD_TEXT = ""
 
     @staticmethod
     def parse(text: str) -> dict[str, str]:
@@ -277,7 +288,7 @@ class WindowedOptimizationsTweak(Tweak):
 
     def available(self, ctx: TweakContext) -> str | None:
         build = windows_build(ctx.registry)
-        return None if build is None or build >= 22621 else "needs Windows 11 version 22H2 or newer"
+        return None if build is None or build >= self.MIN_BUILD else self.BUILD_TEXT
 
     def status(self, ctx: TweakContext) -> TweakStatus:
         cur = ctx.registry.read(self.HIVE, self.PATH, self.NAME)
@@ -289,16 +300,58 @@ class WindowedOptimizationsTweak(Tweak):
         values = self.parse(cur.value if cur else "")
         if values.get(self.KEY) == "1":
             return "Already on, nothing changed."
-        ctx.backup.snapshot_registry(self.id, self.HIVE, self.PATH, self.NAME)
+        ctx.backup.record(self.id, "dx_global", {"key": self.KEY, "original": values.get(self.KEY),
+                                                  "value_existed": cur is not None, "key_existed": ctx.registry.key_exists(self.HIVE, self.PATH)})
         values[self.KEY] = "1"                                  # keep any other DirectX settings as they are
         new = "".join(f"{k}={v};" for k, v in values.items())
         ctx.registry.write(self.HIVE, self.PATH, self.NAME, RegValue(new, "REG_SZ"))
         ctx.log.info("APPLY   %s: %s  %r -> %r", self.id, reg_path(self.HIVE, self.PATH, self.NAME), cur.value if cur else None, new)
         return "Turned on. Restart any game that's already running."
 
+    def register_restore(self, backup: BackupStore, ctx: TweakContext) -> None:
+        register_dx_restore(backup, ctx)
+
+
+def register_dx_restore(backup: BackupStore, ctx: TweakContext) -> None:
+    H, P, N = DxGlobalSettingTweak.HIVE, DxGlobalSettingTweak.PATH, DxGlobalSettingTweak.NAME
+
+    def restore(e: dict[str, Any]) -> str:
+        cur = ctx.registry.read(H, P, N)
+        values = DxGlobalSettingTweak.parse(cur.value if cur else "")
+        if e.get("original") is None:
+            values.pop(e["key"], None)
+        else:
+            values[e["key"]] = e["original"]
+        if not values and not e.get("value_existed", True):
+            ctx.registry.delete(H, P, N)
+            if not e.get("key_existed", True):
+                ctx.registry.delete_key_if_empty(H, P)
+        else:
+            ctx.registry.write(H, P, N, RegValue("".join(f"{k}={v};" for k, v in values.items()), "REG_SZ"))
+        return f"{e['key']} put back in {reg_path(H, P, N)}"
+    backup.register_handler("dx_global", restore)
+
+
+class WindowedOptimizationsTweak(DxGlobalSettingTweak):
+    id = "windowed_opt"
+    category = "Gaming"
+    brief = "Borderless games get the same fast, low-lag path as fullscreen."
+    effect = "Lower input lag"
+    name = "Optimizations for windowed games"
+    what_it_does = ("Turns on Windows 11's \"Optimizations for windowed games\", which lets DirectX 10/11 games in borderless or "
+                    "windowed mode use the same fast presentation path as full screen: lower input lag and often smoother frame "
+                    "pacing. Games already in exclusive full screen aren't affected.")
+    risk: Risk = "safe"
+    KEY = "SwapEffectUpgradeEnable"
+    MIN_BUILD = 22621
+    BUILD_TEXT = "needs Windows 11 version 22H2 or newer"
+
 
 class HardwareGPUSchedulingTweak(RegistryTweak):
     id = "hags"
+    category = "Performance"
+    brief = "Your graphics card schedules its own work (needed for DLSS Frame Generation)."
+    effect = "Lower input lag"
     name = "Hardware-accelerated GPU scheduling"
     what_it_does = ("Lets the graphics card schedule its own work instead of Windows doing it. It can lower latency slightly and "
                     "is required for NVIDIA DLSS Frame Generation. Results vary by GPU, driver and game (a few see small drops), "
@@ -319,6 +372,9 @@ class HardwareGPUSchedulingTweak(RegistryTweak):
 
 class VisualEffectsTweak(RegistryTweak):
     id = "visual_effects"
+    category = "Performance"
+    brief = "Turns off Windows animations and shadows for a snappier desktop."
+    effect = "Snappier Windows"
     name = "Visual effects: best performance"
     what_it_does = ("Turns off Windows animations, fades, shadows and transparency peeks, the same as \"Adjust for best performance\" "
                     "in System Properties, but keeps smooth text and picture thumbnails. Windows feels snappier and it frees a little "
@@ -341,6 +397,9 @@ class VisualEffectsTweak(RegistryTweak):
 
 class MouseAccelerationTweak(RegistryTweak):
     id = "mouse_accel"
+    category = "Input"
+    brief = "Same hand movement, same cursor movement: consistent aim."
+    effect = "Consistent aim"
     name = "Turn off mouse acceleration"
     what_it_does = ("Turns off \"Enhance pointer precision\", so the cursor moves the same distance for the same hand movement "
                     "however fast you move. It doesn't add FPS, but it makes aim consistent. Most shooters use raw input "
@@ -425,6 +484,9 @@ def _walk_files(root: Path, min_age_h: float):
 
 class TempCleanTweak(Tweak):
     id = "temp_clean"
+    category = "Cleanup"
+    brief = "Deletes old temporary files and, optionally, shader caches."
+    effect = "Disk space"
     name = "Clean temporary files"
     what_it_does = ("Deletes leftover temporary files (older than a day) from your temp folder and Windows' temp folder, and "
                     "optionally the graphics shader caches. Frees disk space. It does not raise FPS. Clearing shader caches only "
@@ -563,3 +625,10 @@ class TweakEngine:
                     t.after_undo(self.ctx)
                 except Exception as exc:
                     self.ctx.log.warning("after-undo step for %s failed: %s", t.id, exc)
+
+
+# The other 50 tweaks live in more_tweaks.py (imported last: it builds on the classes above).
+from .more_tweaks import MORE_TWEAKS  # noqa: E402
+
+ALL_TWEAKS.extend(MORE_TWEAKS)
+CATEGORIES = ["Performance", "Gaming", "Input", "Background", "Privacy", "Windows", "Cleanup"]
