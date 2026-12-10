@@ -290,10 +290,7 @@ def windows_build(registry: "Registry") -> int | None:
         return None
 
 
-def display_refresh_rates() -> tuple[int, int] | None:
-    """(current Hz, highest Hz available at the current resolution) for the main display. Windows only."""
-    if not IS_WINDOWS:
-        return None
+def _devmode() -> Any:
     import ctypes
     from ctypes import wintypes as w
 
@@ -308,16 +305,45 @@ def display_refresh_rates() -> tuple[int, int] | None:
                     ("dmICMIntent", w.DWORD), ("dmMediaType", w.DWORD), ("dmDitherType", w.DWORD), ("dmReserved1", w.DWORD),
                     ("dmReserved2", w.DWORD), ("dmPanningWidth", w.DWORD), ("dmPanningHeight", w.DWORD)]
 
+    dm = DEVMODEW()
+    dm.dmSize = ctypes.sizeof(DEVMODEW)
+    return dm
+
+
+def display_refresh_rates() -> tuple[int, int] | None:
+    """(current Hz, highest Hz available at the current resolution) for the main display. Windows only."""
+    if not IS_WINDOWS:
+        return None
+    import ctypes
     enum = ctypes.windll.user32.EnumDisplaySettingsW
-    cur = DEVMODEW(); cur.dmSize = ctypes.sizeof(DEVMODEW)
+    cur = _devmode()
     if not enum(None, -1, ctypes.byref(cur)):                       # ENUM_CURRENT_SETTINGS
         return None
     best, i = cur.dmDisplayFrequency, 0
     while True:
-        dm = DEVMODEW(); dm.dmSize = ctypes.sizeof(DEVMODEW)
+        dm = _devmode()
         if not enum(None, i, ctypes.byref(dm)):
             break
-        if (dm.dmPelsWidth, dm.dmPelsHeight) == (cur.dmPelsWidth, cur.dmPelsHeight):
+        if (dm.dmPelsWidth, dm.dmPelsHeight) == (cur.dmPelsWidth, cur.dmPelsHeight) and dm.dmBitsPerPel == cur.dmBitsPerPel:
             best = max(best, dm.dmDisplayFrequency)
         i += 1
     return int(cur.dmDisplayFrequency), int(best)
+
+
+def set_display_refresh(hz: int, test_only: bool = False) -> bool:
+    """Switch the main display to `hz` at its current resolution, the way Settings > Display does. Windows checks the mode
+    first (CDS_TEST); only modes Windows lists for this screen are accepted. test_only=True checks without changing."""
+    if not IS_WINDOWS:
+        return False
+    import ctypes
+    user32 = ctypes.windll.user32
+    dm = _devmode()
+    if not user32.EnumDisplaySettingsW(None, -1, ctypes.byref(dm)):
+        return False
+    dm.dmDisplayFrequency = int(hz)
+    dm.dmFields = 0x00400000                                        # DM_DISPLAYFREQUENCY: change only the refresh rate
+    if user32.ChangeDisplaySettingsExW(None, ctypes.byref(dm), None, 0x00000002, None) != 0:   # CDS_TEST
+        return False
+    if test_only:
+        return True
+    return user32.ChangeDisplaySettingsExW(None, ctypes.byref(dm), None, 0x00000001, None) == 0  # CDS_UPDATEREGISTRY

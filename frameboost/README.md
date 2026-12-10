@@ -28,6 +28,7 @@ A free, open gaming optimizer for Windows 10 and 11 that only does things it can
 | PC specs: processor, graphics card and its memory, RAM sticks and their rated speed, motherboard and BIOS, drives and free space, screens, Windows, network | ✅ |
 | 58 tweaks in 7 categories, each with a one-line description, a risk level and an honest "what you'll notice" label | ✅ |
 | Clean system: measure and delete temp files, crash dumps, error reports, old logs, caches, Recycle Bin, Delivery Optimization cache | ✅ |
+| Lowest lag mode: one click applies every delay and network tweak, the screen's full refresh rate (with a 15-second keep-or-switch-back check) and Fortnite's competitive settings, then tests your ping and lists what only you can do | ✅ |
 | Target FPS & tips: pick a game and an FPS target; get in-game settings matched to your graphics card, how to cap FPS, next steps and driver settings (NVIDIA/AMD/Intel) | ✅ |
 
 ## Download
@@ -173,6 +174,16 @@ Deliberately **not** included: "network throttling", Nagle, CPU priority/"Win32P
 - **PC specs** shows exact hardware: model, generation, cores, cache and socket; graphics card, its memory and driver; each RAM stick with its part number (from which the rated speed is worked out, so FrameBoost can tell for sure if XMP/EXPO is off); motherboard and BIOS; drives and free space; screens; Windows version; network adapters. **Copy specs** puts it all on the clipboard.
 - **Clean system** measures first and shows the size of each place, then deletes only what you tick. It only looks in known junk folders (temp files older than a day, thumbnail cache, crash dumps, error reports, game/launcher logs, browser and shader caches, Recycle Bin, Delivery Optimization cache), never follows links, skips files in use, and won't clean a browser's cache while that browser is open. It frees disk space; it doesn't raise FPS by itself.
 
+## Lowest lag mode
+
+Zero ping and zero delay aren't physically possible, so FrameBoost never claims them. **Make it happen** does every change a program can safely make, in one go, after showing the full list:
+
+- the input-lag tweaks (High performance power plan, Game Mode, Game Bar recording off, optimizations for windowed games, mouse acceleration off);
+- **your screen's full refresh rate**: switches the main screen to the highest rate Windows lists for it at its current resolution (for example 60 Hz to 144 Hz), the same way Settings > Display does. You're asked to keep it; with no answer in 15 seconds it switches back. Undo puts the old rate back;
+- network quiet: Windows stops uploading updates to other PCs, Store apps stop auto-updating, Edge/Chrome stop running in the background;
+- Fortnite's competitive settings (your FPS limit is left as it is);
+- then a ping test, with the steps only you can do (cable instead of Wi-Fi, NVIDIA Reflex On + Boost, the nearest Matchmaking Region, pausing downloads, 1000 Hz mouse polling).
+
 ## Game launcher
 
 Choose a game's `.exe`, tick the background apps to close, and press **Start**:
@@ -238,6 +249,7 @@ Windows only allows **one restore point every 24 hours**, and System Restore mus
 | `frameboost/more_tweaks.py` | The other 50 tweaks (registry settings by category) |
 | `frameboost/pcprofile.py` | Works out what limits this PC and which tweaks and advice fit it |
 | `frameboost/cleaner.py` | Clean system (measure and delete junk files) |
+| `frameboost/lowlag.py` | Lowest lag mode and the refresh-rate tweak |
 | `frameboost/backup.py` | Backup file, Undo, and System Restore points |
 | `frameboost/gui.py` | The CustomTkinter window |
 | `frameboost/system.py` | The only code that touches the registry or runs commands (with in-memory stand-ins for tests) |

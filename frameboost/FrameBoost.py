@@ -52,7 +52,9 @@ def main(argv: list[str] | None = None) -> int:
         registry, runner = demo_registry(), FakeWindows()
         cleaner = demo_clean_targets()           # demo mode never deletes real files
         mouse = None                             # ...or changes the real mouse settings
-        folders, rates = (lambda: [("HKCU", "Steam.lnk")]), (lambda: (60, 144))
+        from frameboost.demo import DemoDisplay
+        display = DemoDisplay()
+        folders, rates, set_refresh = (lambda: [("HKCU", "Steam.lnk")]), display.rates, display.set
         from frameboost.fortnite import SAMPLE_INI
         demo_ini = data / "demo-fortnite" / "GameUserSettings.ini"   # a pretend Fortnite settings file
         demo_ini.parent.mkdir()
@@ -69,6 +71,7 @@ def main(argv: list[str] | None = None) -> int:
         cleaner, mouse = clean_targets, set_mouse_acceleration       # the real system, only here
         from frameboost.startup import real_startup_folder_files
         from frameboost.system import display_refresh_rates
+        from frameboost.system import set_display_refresh as set_refresh
         folders, rates = real_startup_folder_files, display_refresh_rates
         from frameboost.fortnite import default_path as fortnite_ini
         from frameboost.cleaner import real_categories as cleanup
@@ -81,7 +84,8 @@ def main(argv: list[str] | None = None) -> int:
         backup = BackupStore(data / "backup.json", registry, log)
         engine = TweakEngine(TweakContext(registry, runner, backup, log, clean_targets=cleaner, apply_mouse=mouse,
                                           startup_folder_files=folders, refresh_rates=rates,
-                                          fortnite_ini=fortnite_ini, cleanup_categories=cleanup))
+                                          fortnite_ini=fortnite_ini, cleanup_categories=cleanup,
+                                          set_refresh=set_refresh))
     except BackupError as exc:
         log.error("BACKUP FILE PROBLEM  %s", exc)
         error = str(exc)
@@ -126,7 +130,7 @@ def self_test(apply_undo: bool, demo: bool) -> int:
     before = {t.id: t.status(engine.ctx) for t in engine.tweaks}
     for tid, st in before.items():
         print(f"STATUS {tid}: applied={st.applied} ({st.detail})")
-        if st.applied is None:
+        if st.applied is None and not engine.get(tid).available(engine.ctx):
             problems.append(f"status {tid}: {st.detail}")
     for t in engine.tweaks:
         reason = t.available(engine.ctx)
@@ -242,7 +246,11 @@ def _self_test_startup_and_launcher(registry, runner, engine, data: Path, log) -
     from frameboost.startup import APPROVED, is_enabled, list_entries, startup_tweaks
     from frameboost.system import RegValue, display_refresh_rates
     problems: list[str] = []
-    print("DISPLAY refresh (current, max):", display_refresh_rates())
+    rates = display_refresh_rates()
+    print("DISPLAY refresh (current, max):", rates)
+    if rates:                                     # asks Windows whether the mode is valid; never switches it
+        from frameboost.system import set_display_refresh
+        print("DISPLAY can switch to", rates[1], "Hz:", set_display_refresh(rates[1], test_only=True))
 
     # startup apps: a dummy entry, switched off and back on
     run_key = r"Software\Microsoft\Windows\CurrentVersion\Run"

@@ -225,3 +225,19 @@ def demo_clean_targets() -> "Callable[[bool], list[tuple[str, Path, float]]]":
             out += [("DirectX shader cache (demo)", root / "D3DSCache", 0.0), ("NVIDIA shader cache (demo)", root / "NVIDIA/DXCache", 0.0)]
         return [t for t in out if t[1].is_dir()]
     return targets
+
+
+class DemoDisplay:
+    """A pretend 144 Hz screen left at 60 Hz, so demo mode can show the refresh-rate tweak without touching the real one."""
+
+    def __init__(self, hz: int = 60, best: int = 144) -> None:
+        self.hz, self.best = hz, best
+
+    def rates(self) -> tuple[int, int]:
+        return self.hz, self.best
+
+    def set(self, hz: int) -> bool:
+        if hz not in (60, 100, 120, self.best):
+            return False
+        self.hz = hz
+        return True

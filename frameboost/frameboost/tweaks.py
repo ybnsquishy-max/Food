@@ -46,6 +46,7 @@ class TweakContext:
     refresh_rates: "Callable[[], tuple[int, int] | None] | None" = None              # read the display's refresh rates
     fortnite_ini: "Callable[[], Path | None] | None" = None                          # find Fortnite's settings file
     cleanup_categories: "Callable[[], list[Any]] | None" = None                     # Clean system: folders it may clean
+    set_refresh: "Callable[[int], bool] | None" = None                               # switch the screen's refresh rate
 
 
 class Tweak(ABC):
@@ -661,4 +662,7 @@ class TweakEngine:
 from .more_tweaks import MORE_TWEAKS  # noqa: E402
 
 ALL_TWEAKS.extend(MORE_TWEAKS)
+from .lowlag import RefreshRateTweak  # noqa: E402
+
+ALL_TWEAKS.insert(5, RefreshRateTweak())
 CATEGORIES = ["Performance", "Gaming", "Input", "Background", "Privacy", "Windows", "Cleanup"]

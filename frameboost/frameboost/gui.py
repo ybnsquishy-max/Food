@@ -133,7 +133,7 @@ class App(ctk.CTk):
     # ------------------------------------------------------------------ layout
     NAV = [("OVERVIEW", [("home", "⌂", "My PC"), ("scan", "▤", "PC specs")]),
            ("OPTIMIZE", [("tweaks", "⚙", "Tweaks"), ("clean", "✦", "Clean system")]),
-           ("PLAY", [("launcher", "▶", "Game launcher"), ("tips", "◎", "Target FPS & tips"), ("network", "≋", "Ping & network"),
+           ("PLAY", [("lowlag", "⚡", "Lowest lag mode"), ("launcher", "▶", "Game launcher"), ("tips", "◎", "Target FPS & tips"), ("network", "≋", "Ping & network"),
                      ("benchmark", "◷", "Benchmark")]),
            ("HISTORY", [("log", "☰", "Change log")])]
 
@@ -179,6 +179,28 @@ class App(ctk.CTk):
         ctk.CTkLabel(bar, text=f"{mode}  ·  v{updater.current_label()}", text_color=MUTED,
                      font=ctk.CTkFont(size=11)).grid(row=row + 3, column=0, padx=20, pady=(0, 16), sticky="w")
 
+    def fortnite_path(self) -> Path | None:
+        chosen = self.settings.get("fortnite_ini")
+        if chosen and not self.demo and Path(chosen).is_file():
+            return Path(chosen)
+        find = self.engine.ctx.fortnite_ini if self.engine else None
+        return find() if find else None
+
+    def check_display(self, results: list[Any]) -> list[Any]:
+        """If the screen's refresh rate was just changed, ask to keep it; no answer in 15 s switches it back."""
+        from .tweaks import ApplyResult
+        r = next((r for r in results if r.tweak_id == "max_refresh" and r.ok and r.message.startswith("Screen switched")), None)
+        if r is None:
+            return results
+        if Dialog(self, "Keep this refresh rate?", f"{r.message}\n\nDoes the picture look right? If the screen is black or "
+                  "flickers, just wait: FrameBoost switches back by itself.", "Keep it", "Switch back", timeout=15).result:
+            return results
+        undo = self.engine.undo("max_refresh")
+        back = bool(undo) and all(u.ok for u in undo)
+        msg = ("Not confirmed, so the screen was switched back to its old refresh rate." if back
+               else "Couldn't switch back: " + "; ".join(u.message for u in undo))
+        return [ApplyResult(x.tweak_id, back, msg) if x is r else x for x in results]
+
     @property
     def profile(self) -> Any:
         from .pcprofile import build_profile
@@ -193,11 +215,12 @@ class App(ctk.CTk):
         stale_scan = key in ("scan", "home") and self.scan is None          # something changed since the last scan
         if key == "launcher" and key in self.pages and self.pages[key].busy:
             pass                                                  # keep a running session's page
-        elif key not in self.pages or key in ("tweaks", "log", "launcher", "home") or stale_scan:
+        elif key not in self.pages or key in ("tweaks", "log", "launcher", "home", "lowlag") or stale_scan:
             if key in self.pages:
                 self.pages[key].destroy()
             self.pages[key] = {"home": HomePage, "scan": ScanPage, "tweaks": TweaksPage, "clean": CleanPage, "log": LogPage,
-                               "launcher": LauncherPage, "tips": TargetPage, "network": NetworkPage}.get(key, ComingSoonPage)(self.content, self, key)
+                               "launcher": LauncherPage, "tips": TargetPage, "network": NetworkPage,
+                               "lowlag": LagPage}.get(key, ComingSoonPage)(self.content, self, key)
         self.pages[key].grid(row=0, column=0, sticky="nsew")
 
     # ------------------------------------------------------------------ updates
@@ -284,7 +307,7 @@ class App(ctk.CTk):
 # ====================================================================================== dialogs
 
 class Dialog(ctk.CTkToplevel):
-    def __init__(self, master: App, title: str, message: str, ok: str, cancel: str | None) -> None:
+    def __init__(self, master: App, title: str, message: str, ok: str, cancel: str | None, timeout: int | None = None) -> None:
         super().__init__(master)
         self.result = False
         self.title(title)
@@ -293,6 +316,11 @@ class Dialog(ctk.CTkToplevel):
         self.transient(master)
         ctk.CTkLabel(self, text=title, font=ctk.CTkFont(size=18, weight="bold")).pack(padx=26, pady=(22, 8), anchor="w")
         ctk.CTkLabel(self, text=message, justify="left", wraplength=460).pack(padx=26, pady=(0, 18), anchor="w")
+        if timeout:                                   # no answer in time counts as Cancel
+            self._left = timeout
+            self._count = ctk.CTkLabel(self, text="", text_color=AMBER, font=ctk.CTkFont(weight="bold"))
+            self._count.pack(padx=26, pady=(0, 10), anchor="w")
+            self._tick()
         row = ctk.CTkFrame(self, fg_color="transparent")
         row.pack(padx=26, pady=(0, 22), fill="x")
         ctk.CTkButton(row, text=ok, width=120, command=self._ok).pack(side="right")
@@ -315,6 +343,16 @@ class Dialog(ctk.CTkToplevel):
     def _ok(self) -> None:
         self.result = True
         self.destroy()
+
+    def _tick(self) -> None:
+        if not self.winfo_exists() or self.result:
+            return
+        if self._left <= 0:
+            self.destroy()
+            return
+        self._count.configure(text=f"Switching back in {self._left} s…")
+        self._left -= 1
+        self.after(1000, self._tick)
 
 
 # ====================================================================================== pages
@@ -640,7 +678,7 @@ class HomePage(ctk.CTkFrame):
         ctk.CTkLabel(self.body, text="Quick actions", text_color=TEXT, font=ctk.CTkFont(size=18, weight="bold")).grid(
             row=n, column=0, columnspan=3, sticky="w", padx=6, pady=(16, 4))
         acts = [("▶", "Set up Fortnite", "competitive settings + input-lag tweaks in one click", "tips"),
-                ("≋", "Test my ping", "find what's adding delay to your connection", "network"),
+                ("⚡", "Lowest ping & delay", "one click: every lag tweak, full refresh rate, Fortnite settings, ping test", "lowlag"),
                 ("◎", "Launch a game", "close background apps while you play, reopen after", "launcher")]
         for i, (icon, title, sub, page) in enumerate(acts):
             c = card(self.body)
@@ -968,6 +1006,7 @@ class TweaksPage(ctk.CTkFrame):
         if isinstance(results, Exception):
             self.app.alert("Something went wrong", str(results))
         else:
+            results = self.app.check_display(results)
             ok = all(r.ok for r in results)
             bad = [r for r in results if not r.ok]
             lines = [("✓ " if r.ok else "✗ ") + f"{self.app.describe(r.tweak_id)}: {r.message}" for r in results]
@@ -1524,11 +1563,7 @@ class TargetPage(ctk.CTkFrame):
         self.app.in_background(work, done)
 
     def _fortnite_path(self) -> Path | None:
-        chosen = self.app.settings.get("fortnite_ini")
-        if chosen and not self.app.demo and Path(chosen).is_file():
-            return Path(chosen)
-        find = self.app.engine.ctx.fortnite_ini if self.app.engine else None
-        return find() if find else None
+        return self.app.fortnite_path()
 
     def _fortnite_card(self, c: Any, p: Any) -> None:
         def text(r: int, t: str, color: Any = ("#2A303A", "#C5CCD6"), **kw: Any) -> None:
@@ -1657,6 +1692,195 @@ class TargetPage(ctk.CTkFrame):
         if not changes:
             return self.app.alert("Nothing to change", "This PC's Fortnite settings already match that profile.")
         self._fortnite_apply(tweak, changes, title="Apply this profile to Fortnite?")
+
+
+class LagPage(ctk.CTkFrame):
+    """Lowest ping & delay: one click does every change a program can make, then measures and lists what's left."""
+
+    def __init__(self, master: Any, app: App, key: str) -> None:
+        super().__init__(master, fg_color="transparent")
+        self.app, self.plan, self.nvidia = app, None, False
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(2, weight=1)
+        heading(self, "Lowest ping & delay", "Zero ping and zero delay aren't physically possible: ping is mostly the distance to the "
+                "game's server, and your mouse, PC and screen each take a few milliseconds. One click below does everything a "
+                "program can safely do to get as close as your PC and internet allow, then tests your connection and tells you "
+                "what only you can do. Every change is backed up and can be undone.").grid(row=0, column=0, sticky="w")
+        hero = card(self, fg_color=("#EEF0FF", "#15132B"), border_color=("#D5D0FF", "#2C2560"))
+        hero.grid(row=1, column=0, sticky="ew", pady=(14, 8))
+        hero.grid_columnconfigure(0, weight=1)
+        self.big = ctk.CTkLabel(hero, text="Checking this PC…", text_color=TEXT, font=ctk.CTkFont(size=20, weight="bold"), anchor="w")
+        self.big.grid(row=0, column=0, sticky="w", padx=22, pady=(18, 0))
+        self.sub = ctk.CTkLabel(hero, text="", text_color=BODY, anchor="w", justify="left", wraplength=640)
+        self.sub.grid(row=1, column=0, sticky="w", padx=22, pady=(2, 18))
+        self.button = ctk.CTkButton(hero, text="⚡  Make it happen", width=210, height=48, state="disabled",
+                                    font=ctk.CTkFont(size=16, weight="bold"), command=self.go)
+        self.button.grid(row=0, column=1, rowspan=2, padx=22)
+        self.body = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        self.body.grid(row=2, column=0, sticky="nsew")
+        self.body.grid_columnconfigure((0, 1, 2, 3), weight=1, uniform="s")
+        if app.engine is None:
+            self.big.configure(text="FrameBoost isn't ready")
+            self.sub.configure(text=app.backup_error or "", text_color=RED)
+            return
+        self.load()
+
+    def load(self) -> None:
+        from .lowlag import make_plan
+        eng, path = self.app.engine, self.app.fortnite_path()
+
+        def work() -> Any:
+            scan = self.app.scan or run_scan(eng.ctx.runner, eng.ctx.registry, refresh_rates=eng.ctx.refresh_rates)
+            from .pcprofile import build_profile
+            return scan, "nvidia" in build_profile(scan).gpu_name.lower(), make_plan(eng, path)
+        self.app.in_background(work, self.loaded)
+
+    def loaded(self, result: Any) -> None:
+        if isinstance(result, Exception):
+            self.big.configure(text="Couldn't read this PC")
+            self.sub.configure(text=str(result), text_color=RED)
+            return
+        self.app.scan, self.nvidia, self.plan = result
+        n = self.plan.todo
+        if n:
+            self.big.configure(text=f"{n} change{'s' if n != 1 else ''} to make on this PC")
+            self.sub.configure(text="You'll see the full list and confirm it first. A System Restore point is made before anything "
+                               "changes. Close Fortnite before you start.")
+            self.button.configure(state="normal", text="⚡  Make it happen")
+        else:
+            self.big.configure(text="Everything a program can do is done ✓")
+            self.sub.configure(text="All the changes below are in place. Test your connection to see your ping, and do the steps "
+                               "only you can do.")
+            self.button.configure(state="normal", text="≋  Test my ping")
+        self.render()
+
+    def render(self) -> None:
+        for w in self.body.winfo_children():
+            w.destroy()
+        row = 0
+        report = self.app.network
+        if report is not None:
+            row = self._results(report, row)
+        ctk.CTkLabel(self.body, text="What one click does", text_color=TEXT, font=ctk.CTkFont(size=18, weight="bold")).grid(
+            row=row, column=0, columnspan=4, sticky="w", padx=6, pady=(4, 4))
+        row += 1
+        icons = {"done": ("✓", GREEN, "Already done"), "todo": ("●", ACCENT, "Will change"), "skip": ("–", ("#64748B", "#475569"), "Not on this PC")}
+        for st in self.plan.steps:
+            icon, color, word = icons[st.state]
+            c = card(self.body)
+            c.grid(row=row, column=0, columnspan=4, sticky="ew", padx=4, pady=3)
+            c.grid_columnconfigure(1, weight=1)
+            ctk.CTkLabel(c, text=icon, width=22, text_color=color,
+                         font=ctk.CTkFont(size=18, weight="bold")).grid(row=0, column=0, rowspan=2, padx=(18, 12), pady=10, sticky="n")
+            ctk.CTkLabel(c, text=st.label, text_color=TEXT if st.state != "skip" else MUTED, anchor="w",
+                         font=ctk.CTkFont(size=14, weight="bold")).grid(row=0, column=1, sticky="w", pady=(10, 0))
+            ctk.CTkLabel(c, text=st.why[0].upper() + st.why[1:] + ".", text_color=BODY if st.state != "skip" else MUTED, anchor="w",
+                         justify="left", wraplength=620).grid(row=1, column=1, sticky="w", pady=(0, 10))
+            side = ctk.CTkFrame(c, fg_color="transparent", width=1, height=1)
+            side.grid(row=0, column=2, rowspan=2, sticky="e", padx=16)
+            ctk.CTkLabel(side, text=word.upper(), text_color=color, font=ctk.CTkFont(size=11, weight="bold")).pack(anchor="e")
+            ctk.CTkLabel(side, text=st.detail, text_color=MUTED, font=ctk.CTkFont(size=12), wraplength=260,
+                         justify="right").pack(anchor="e")
+            row += 1
+        if report is None:
+            row = self._manual(row, None)
+
+    def _results(self, report: Any, row: int) -> int:
+        ctk.CTkLabel(self.body, text="Your connection now", text_color=TEXT, font=ctk.CTkFont(size=18, weight="bold")).grid(
+            row=row, column=0, columnspan=4, sticky="w", padx=6, pady=(0, 4))
+        row += 1
+        r, i = report.router, report.internet
+        tiles = [("To your router", f"{r.avg:g} ms" if r and r.avg is not None else "—", "Wi-Fi" if report.connection.wifi else "Cable",
+                  (r.avg or 0) <= 3 if r and r.avg is not None else None),
+                 ("To the internet", f"{i.avg:g} ms" if i and i.avg is not None else "—", "ping to 1.1.1.1",
+                  (i.avg or 0) <= 30 if i and i.avg is not None else None),
+                 ("Spikes (jitter)", f"{i.jitter:g} ms" if i and i.jitter is not None else "—", "smaller is smoother",
+                  (i.jitter or 0) <= 5 if i and i.jitter is not None else None),
+                 ("Lost packets", f"{i.loss_pct:.0f}%" if i else "—", "should be 0%", i.loss_pct == 0 if i else None)]
+        for col, (title, big, sub, good) in enumerate(tiles):
+            t = card(self.body)
+            t.grid(row=row, column=col, sticky="nsew", padx=4, pady=3)
+            ctk.CTkLabel(t, text=title.upper(), text_color=MUTED, font=ctk.CTkFont(size=11, weight="bold")).pack(anchor="w", padx=16, pady=(14, 0))
+            ctk.CTkLabel(t, text=big, text_color=GREEN if good else AMBER if good is False else TEXT,
+                         font=ctk.CTkFont(size=26, weight="bold")).pack(anchor="w", padx=16)
+            ctk.CTkLabel(t, text=sub, text_color=MUTED, font=ctk.CTkFont(size=12)).pack(anchor="w", padx=16, pady=(0, 14))
+        row += 1
+        ctk.CTkLabel(self.body, text="Game servers are further away than this test server, so expect your in-game ping to be a bit "
+                     "higher. Fortnite shows it with Settings > Game UI > Net Debug Stats.", text_color=MUTED, wraplength=860,
+                     justify="left").grid(row=row, column=0, columnspan=4, sticky="w", padx=6, pady=(2, 8))
+        return self._manual(row + 1, report)
+
+    def _manual(self, row: int, report: Any) -> int:
+        from .lowlag import manual_steps
+        c = card(self.body, fg_color=("#FFF7E6", "#1C1709"), border_color=("#F6DFAE", "#3A2E10"))
+        c.grid(row=row, column=0, columnspan=4, sticky="ew", padx=4, pady=(6, 10))
+        c.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(c, text="Only you can do these", text_color=TEXT, font=ctk.CTkFont(size=16, weight="bold")).grid(
+            row=0, column=0, columnspan=2, sticky="w", padx=18, pady=(14, 6))
+        for n, (do, why) in enumerate(manual_steps(report, self.nvidia), start=1):
+            ctk.CTkLabel(c, text=str(n), width=24, height=24, corner_radius=12, fg_color=AMBER, text_color="white",
+                         font=ctk.CTkFont(size=12, weight="bold")).grid(row=n, column=0, sticky="nw", padx=(18, 10), pady=4)
+            col = ctk.CTkFrame(c, fg_color="transparent")
+            col.grid(row=n, column=1, sticky="w", pady=3, padx=(0, 16))
+            ctk.CTkLabel(col, text=do, text_color=TEXT, anchor="w", justify="left", wraplength=780,
+                         font=ctk.CTkFont(weight="bold")).pack(anchor="w")
+            ctk.CTkLabel(col, text=why, text_color=BODY, anchor="w", justify="left", wraplength=780).pack(anchor="w")
+        ctk.CTkFrame(c, height=10, width=1, fg_color="transparent").grid(row=99, column=0)
+        return row + 1
+
+    def go(self) -> None:
+        plan, eng = self.plan, self.app.engine
+        if plan is None:
+            return
+        if plan.todo:
+            lines = []
+            for st in plan.steps:
+                if st.state == "todo" and st.id != "fortnite_settings":
+                    lines.append(f"• {st.label}")
+            if plan.fortnite:
+                lines.append("• Fortnite's settings file:")
+                lines += [f"     {n}: {a} → {b}" for n, a, b in plan.fortnite_changes[:8]]
+                if len(plan.fortnite_changes) > 8:
+                    lines.append(f"     …and {len(plan.fortnite_changes) - 8} more")
+            lines.append("• Then test your ping (about 10 seconds)")
+            if not self.app.confirm("Make it happen?", "\n".join(lines) + "\n\nClose Fortnite first. A System Restore point is made "
+                                    "first, and every original setting is saved so you can undo it (one by one in Tweaks, or with "
+                                    "Undo all changes).", ok="Make it happen"):
+                return
+        self.button.configure(state="disabled", text="Working…")
+        self.big.configure(text="Working…")
+        self.sub.configure(text="Making a restore point and applying the changes, then testing your connection. This can take a minute.")
+        selected = dict(plan.selected)
+        if plan.fortnite:
+            eng.add([plan.fortnite])
+            selected[plan.fortnite.id] = None
+        ask = lambda msg: self.app.ask_from_worker("No restore point", msg + "\n\nFrameBoost's own backup still lets you undo "  # noqa: E731
+                                                   "everything. Continue without a new restore point?")
+
+        def work() -> Any:
+            results = eng.apply(selected, ask) if selected else []
+            try:
+                report = network.run_check(eng.ctx.runner)
+            except Exception:
+                report = None
+            return results, report
+        self.app.in_background(work, self.done)
+
+    def done(self, result: Any) -> None:
+        if isinstance(result, Exception):
+            self.app.alert("Something went wrong", str(result))
+            return self.load()
+        results, report = result
+        if report is not None:
+            self.app.network = report
+        if results:
+            results = self.app.check_display(results)
+            ok = all(r.ok for r in results)
+            self.app.alert("Done" if ok else "Done, with problems",
+                           "\n".join(("✓ " if r.ok else "✗ ") + f"{self.app.describe(r.tweak_id)}: {r.message}" for r in results)
+                           + "\n\nYour connection test and the steps only you can do are on this page. Every change is in the Change log.")
+            self.app.scan = None
+        self.load()
 
 
 class NetworkPage(ctk.CTkFrame):
