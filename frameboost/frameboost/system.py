@@ -26,6 +26,15 @@ class SystemError_(Exception):
     """A registry or command operation failed."""
 
 
+class ProtectedSettingError(SystemError_):
+    """Windows refused the change even though FrameBoost runs as administrator (the setting is locked by Windows)."""
+
+
+def protected_message(where: str) -> str:
+    return (f"Windows blocked this change. {where} is locked by Windows on this PC, so no app can change it, even as "
+            "administrator. Nothing was changed.")
+
+
 @dataclass(frozen=True)
 class RegValue:
     value: Any
@@ -62,6 +71,7 @@ class WindowsRegistry:
         self._w = winreg
         self._hives = {"HKCU": winreg.HKEY_CURRENT_USER, "HKLM": winreg.HKEY_LOCAL_MACHINE}
         self._view = winreg.KEY_WOW64_64KEY
+        self.denied: set[tuple[str, str]] = set()     # keys Windows refused to let us write this session
 
     def _open(self, hive: str, path: str, access: int):
         return self._w.OpenKey(self._hives[hive], path, 0, access | self._view)
@@ -80,8 +90,30 @@ class WindowsRegistry:
         try:
             with self._w.CreateKeyEx(self._hives[hive], path, 0, self._w.KEY_SET_VALUE | self._view) as k:
                 self._w.SetValueEx(k, name, 0, REG_TYPES[value.type], value.value)
+        except PermissionError as exc:
+            self.denied.add((hive, path.lower()))
+            raise ProtectedSettingError(protected_message(reg_path(hive, path, name))) from exc
         except OSError as exc:
             raise SystemError_(f"Can't write {reg_path(hive, path, name)}: {exc}") from exc
+
+    def can_write(self, hive: str, path: str) -> bool:
+        """False if Windows would refuse to let us change values in this key. Only opens keys; never changes anything."""
+        if (hive, path.lower()) in self.denied:
+            return False
+        parts = path.split("\\")
+        for depth in range(len(parts), 0, -1):          # the key itself, or the nearest parent that exists
+            sub = "\\".join(parts[:depth])
+            access = self._w.KEY_SET_VALUE if depth == len(parts) else self._w.KEY_CREATE_SUB_KEY
+            try:
+                with self._open(hive, sub, access):
+                    return True
+            except FileNotFoundError:
+                continue
+            except PermissionError:
+                return False
+            except OSError:
+                return True                             # unknown: let the real write report it
+        return True
 
     def delete(self, hive: str, path: str, name: str) -> None:
         try:
@@ -140,6 +172,10 @@ class MemoryRegistry:
         self.values: dict[tuple[str, str, str], RegValue] = dict(values or {})
         self.keys: set[tuple[str, str]] = set(keys or set()) | {(h, p) for h, p, _ in self.values}
         self.fail_writes: set[tuple[str, str, str]] = set()      # make specific writes fail (tests)
+        self.protected: set[tuple[str, str]] = set()             # keys Windows locks (tests): (hive, lower-case path)
+
+    def can_write(self, hive: str, path: str) -> bool:
+        return (hive, path.lower()) not in self.protected
 
     def read(self, hive: str, path: str, name: str) -> RegValue | None:
         return self._get(hive, path, name)          # Windows registry names are case-insensitive
@@ -156,6 +192,8 @@ class MemoryRegistry:
     def write(self, hive: str, path: str, name: str, value: RegValue) -> None:
         if (hive, path, name) in self.fail_writes:
             raise SystemError_(f"Access denied: {reg_path(hive, path, name)}")
+        if (hive, path.lower()) in self.protected:
+            raise ProtectedSettingError(protected_message(reg_path(hive, path, name)))
         for key in list(self.values):
             if self._norm(*key) == self._norm(hive, path, name):
                 del self.values[key]

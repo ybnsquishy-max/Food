@@ -20,7 +20,7 @@ from .backup import BackupStore, RestoreResult, create_restore_point
 import os
 from pathlib import Path
 
-from .system import Registry, RegValue, Runner, reg_path, windows_build
+from .system import ProtectedSettingError, Registry, RegValue, Runner, reg_path, windows_build
 
 Risk = Literal["safe", "moderate"]
 
@@ -94,6 +94,30 @@ class RegSetting:
 
 class RegistryTweak(Tweak):
     settings: tuple[RegSetting, ...] = ()
+    manual_hint: str = ""             # where to change it by hand if Windows locks the setting
+
+    def blocked(self, ctx: TweakContext) -> str | None:
+        """The reason, if Windows locks one of this tweak's settings so no app may change it (checked without changing anything)."""
+        check = getattr(ctx.registry, "can_write", None)
+        if check is None or self._already(ctx):
+            return None
+        for s in self.settings:
+            try:
+                ok = check(s.hive, s.path)
+            except Exception:
+                ok = True
+            if not ok:
+                return "Windows locks this setting on your PC, so apps can't change it" + (f". {self.manual_hint}" if self.manual_hint else "")
+        return None
+
+    def _already(self, ctx: TweakContext) -> bool:
+        try:
+            return all(self._effective(ctx, s) == s.value.value for s in self.settings)
+        except Exception:
+            return False
+
+    def available(self, ctx: TweakContext) -> str | None:
+        return self.blocked(ctx)
 
     def _effective(self, ctx: TweakContext, s: RegSetting) -> Any:
         cur = ctx.registry.read(s.hive, s.path, s.name)
@@ -364,7 +388,9 @@ class HardwareGPUSchedulingTweak(RegistryTweak):
 
     def available(self, ctx: TweakContext) -> str | None:
         build = windows_build(ctx.registry)
-        return None if build is None or build >= 19041 else "needs Windows 10 version 2004 or newer"
+        if build is not None and build < 19041:
+            return "needs Windows 10 version 2004 or newer"
+        return self.blocked(ctx)
 
     def describe_state(self, applied: bool) -> str:
         return "On" if applied else "Off"
@@ -604,7 +630,11 @@ class TweakEngine:
                 # Put back anything this tweak managed to change before it failed.
                 undo = self.ctx.backup.restore(tweak_id)
                 rolled = " Partial changes were undone." if undo and all(r.ok for r in undo) else ""
-                results.append(ApplyResult(tweak_id, False, f"{exc}{rolled}"))
+                if isinstance(exc, ProtectedSettingError):         # locked by Windows: say what to do instead
+                    hint = getattr(tweak, "manual_hint", "")
+                    results.append(ApplyResult(tweak_id, False, f"{exc}" + (f" {hint}." if hint else "")))
+                else:
+                    results.append(ApplyResult(tweak_id, False, f"{exc}{rolled}"))
         return results
 
     def undo(self, tweak_id: str) -> list[RestoreResult]:

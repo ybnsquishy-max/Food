@@ -128,6 +128,10 @@ def self_test(apply_undo: bool, demo: bool) -> int:
         print(f"STATUS {tid}: applied={st.applied} ({st.detail})")
         if st.applied is None:
             problems.append(f"status {tid}: {st.detail}")
+    for t in engine.tweaks:
+        reason = t.available(engine.ctx)
+        if reason:
+            print(f"UNAVAILABLE {t.id}: {reason}")
 
     if apply_undo:
         # Really apply every reversible tweak, undo them all, and check the registry and power plan are exactly as before.
@@ -144,7 +148,7 @@ def self_test(apply_undo: bool, demo: bool) -> int:
             selected = {t.id: (opt if t.id == "power_plan" else None) for t in reversible}
             for r in engine.apply(selected, lambda msg: (print("RESTORE POINT:", msg), True)[1]):
                 print(f"APPLY {r.tweak_id} ({opt}): ok={r.ok} {r.message}")
-                if not r.ok and "Not available" not in r.message:
+                if not r.ok and "Not available" not in r.message and "Windows blocked this change" not in r.message:
                     problems.append(f"apply {r.tweak_id} ({opt}): {r.message}")
             for t in reversible:
                 st = t.status(engine.ctx)

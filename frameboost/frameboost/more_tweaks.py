@@ -41,15 +41,15 @@ WIN10 = _build_below(22000, "Windows 10 only (Windows 11 has a different setting
 class SimpleTweak(RegistryTweak):
     def __init__(self, id: str, name: str, category: str, brief: str, detail: str, effect: str, settings: list[Setting],
                  risk: Risk = "safe", note: str = "", available: Callable[[TweakContext], str | None] | None = None,
-                 on: str = "Done", off: str = "Windows default") -> None:
+                 on: str = "Done", off: str = "Windows default", hint: str = "") -> None:
         self.id, self.name, self.category, self.brief, self.effect = id, name, category, brief, effect
         self.what_it_does, self.risk, self.note = detail, risk, note
         self.settings = tuple(RegSetting(h, p, n, RegValue(v, "REG_SZ" if isinstance(v, str) else "REG_DWORD"), d)
                               for h, p, n, v, d in settings)
-        self._available, self._on, self._off = available, on, off
+        self._available, self._on, self._off, self.manual_hint = available, on, off, hint
 
     def available(self, ctx: TweakContext) -> str | None:
-        return self._available(ctx) if self._available else None
+        return (self._available(ctx) if self._available else None) or self.blocked(ctx)
 
     def describe_state(self, applied: bool) -> str:
         return self._on if applied else self._off
@@ -84,7 +84,7 @@ class HibernateTweak(RegistryTweak):
     def available(self, ctx: TweakContext) -> str | None:
         if ctx.registry.read(*self._where()) is None:
             return "hibernation isn't supported on this PC"
-        return None
+        return self.blocked(ctx)
 
     def _where(self) -> tuple[str, str, str]:
         s = self.settings[0]
@@ -216,7 +216,8 @@ MORE_TWEAKS: list[Any] = [
     S("widgets_off", "Turn off Widgets", "Background",
       "Removes the news/weather Widgets board and its background updates.",
       "Turns off Windows 11's Widgets (the news and weather board) with its official policy.", "Less background activity",
-      [("HKLM", r"SOFTWARE\Policies\Microsoft\Dsh", "AllowNewsAndInterests", 0, 1)], available=WIN11, on="Off", off="On"),
+      [("HKLM", r"SOFTWARE\Policies\Microsoft\Dsh", "AllowNewsAndInterests", 0, 1)], available=WIN11, on="Off", off="On",
+      hint="You can still hide the Widgets button yourself: Settings > Personalization > Taskbar > Widgets: Off"),
     S("news_interests", "Turn off News and interests", "Background",
       "Removes the weather/news button from the Windows 10 taskbar.",
       "Hides Windows 10's \"News and interests\" taskbar feed so it stops loading news in the background.",

@@ -101,3 +101,41 @@ def test_hibernate_not_offered_when_unsupported(tmp_path):
     reg = MemoryRegistry({})
     _, _, eng = engine(tmp_path, reg)
     assert eng.get("hibernate_off").available(eng.ctx)
+
+
+def test_setting_locked_by_windows_is_greyed_out_with_a_hint(tmp_path):
+    """Windows 11 can lock HKLM\\...\\Dsh (Widgets) so even administrators get Access denied."""
+    from frameboost.demo import FakeWindows, demo_registry
+    from frameboost.backup import BackupStore
+    from frameboost.logs import setup_logging
+    reg = demo_registry()
+    log = setup_logging(tmp_path / "l.log")
+    eng = TweakEngine(TweakContext(reg, FakeWindows(), BackupStore(tmp_path / "b.json", reg, log), log))
+    t = eng.get("widgets_off")
+    assert t.available(eng.ctx) is None
+    reg.protected.add(("HKLM", r"software\policies\microsoft\dsh"))
+    reason = t.available(eng.ctx)
+    assert reason and "locks this setting" in reason and "Settings > Personalization > Taskbar" in reason
+    res = eng.apply({"widgets_off": None}, lambda msg: True)[0]
+    assert not res.ok and res.message.startswith("Not available on this PC")
+
+
+def test_locked_setting_found_only_at_apply_time_explains_itself(tmp_path):
+    from frameboost.demo import FakeWindows, demo_registry
+    from frameboost.backup import BackupStore
+    from frameboost.logs import setup_logging
+    from frameboost.system import ProtectedSettingError, protected_message
+
+    reg = demo_registry()
+    log = setup_logging(tmp_path / "l.log")
+    eng = TweakEngine(TweakContext(reg, FakeWindows(), BackupStore(tmp_path / "b.json", reg, log), log))
+    orig = reg.write
+
+    def write(hive, path, name, value):
+        if name == "AllowNewsAndInterests":
+            raise ProtectedSettingError(protected_message(name))
+        orig(hive, path, name, value)
+    reg.write = write
+    res = eng.apply({"widgets_off": None}, lambda msg: True)[0]
+    assert not res.ok and "Windows blocked this change" in res.message and "Settings > Personalization" in res.message
+    assert not eng.ctx.backup.has_backup("widgets_off")
