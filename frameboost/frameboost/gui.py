@@ -854,7 +854,8 @@ class TweaksPage(ctk.CTkFrame):
             state, col = f"✓ Already in place  ·  {status.detail}", GREEN
         else:
             state, col = f"Now: {status.detail if status else 'unknown'}", MUTED
-        ctk.CTkLabel(foot, text=state, text_color=col, anchor="w", font=ctk.CTkFont(size=12)).pack(side="left")
+        ctk.CTkLabel(foot, text=state, text_color=col, anchor="w", justify="left", wraplength=640,
+                     font=ctk.CTkFont(size=12)).pack(side="left")
         details = ctk.CTkLabel(c, text=t.what_it_does + (f"\n{t.note}" if t.note else ""), text_color=BODY, anchor="w",
                                justify="left", wraplength=760)
         def toggle(b: Any = None) -> None:
