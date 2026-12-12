@@ -35,21 +35,39 @@ def _build_below(n: int, text: str) -> Callable[[TweakContext], str | None]:
 
 
 WIN11 = _build_at_least(22000, "Windows 11 only")
+
+
+def _widgets_button_hidden(ctx: TweakContext) -> str | None:
+    """Settings > Personalization > Taskbar > Widgets: Off (Explorer's own TaskbarDa value; FrameBoost only reads it)."""
+    v = ctx.registry.read("HKCU", ADV, "TaskbarDa")
+    if v is not None and v.value == 0:
+        return ("You've turned the Widgets button off in Settings, which is all Windows allows on this PC. "
+                "Widgets stays closed unless you open it, so there's nothing more to do.")
+    return None
 WIN10 = _build_below(22000, "Windows 10 only (Windows 11 has a different setting for this)")
 
 
 class SimpleTweak(RegistryTweak):
     def __init__(self, id: str, name: str, category: str, brief: str, detail: str, effect: str, settings: list[Setting],
                  risk: Risk = "safe", note: str = "", available: Callable[[TweakContext], str | None] | None = None,
-                 on: str = "Done", off: str = "Windows default", hint: str = "") -> None:
+                 on: str = "Done", off: str = "Windows default", hint: str = "",
+                 by_hand: Callable[[TweakContext], str | None] | None = None) -> None:
         self.id, self.name, self.category, self.brief, self.effect = id, name, category, brief, effect
         self.what_it_does, self.risk, self.note = detail, risk, note
         self.settings = tuple(RegSetting(h, p, n, RegValue(v, "REG_SZ" if isinstance(v, str) else "REG_DWORD"), d)
                               for h, p, n, v, d in settings)
-        self._available, self._on, self._off, self.manual_hint = available, on, off, hint
+        self._available, self._on, self._off, self.manual_hint, self._by_hand = available, on, off, hint, by_hand
 
     def available(self, ctx: TweakContext) -> str | None:
         return (self._available(ctx) if self._available else None) or self.blocked(ctx)
+
+    def done_by_hand(self, ctx: TweakContext) -> str | None:
+        if not self._by_hand or not self.blocked(ctx):
+            return None
+        try:
+            return self._by_hand(ctx)
+        except Exception:
+            return None
 
     def describe_state(self, applied: bool) -> str:
         return self._on if applied else self._off
@@ -217,7 +235,8 @@ MORE_TWEAKS: list[Any] = [
       "Removes the news/weather Widgets board and its background updates.",
       "Turns off Windows 11's Widgets (the news and weather board) with its official policy.", "Less background activity",
       [("HKLM", r"SOFTWARE\Policies\Microsoft\Dsh", "AllowNewsAndInterests", 0, 1)], available=WIN11, on="Off", off="On",
-      hint="You can still hide the Widgets button yourself: Settings > Personalization > Taskbar > Widgets: Off"),
+      hint="You can still hide the Widgets button yourself: Settings > Personalization > Taskbar > Widgets: Off",
+      by_hand=_widgets_button_hidden),
     S("news_interests", "Turn off News and interests", "Background",
       "Removes the weather/news button from the Windows 10 taskbar.",
       "Hides Windows 10's \"News and interests\" taskbar feed so it stops loading news in the background.",

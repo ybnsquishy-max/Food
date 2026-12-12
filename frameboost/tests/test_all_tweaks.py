@@ -139,3 +139,34 @@ def test_locked_setting_found_only_at_apply_time_explains_itself(tmp_path):
     res = eng.apply({"widgets_off": None}, lambda msg: True)[0]
     assert not res.ok and "Windows blocked this change" in res.message and "Settings > Personalization" in res.message
     assert not eng.ctx.backup.has_backup("widgets_off")
+
+
+def test_widgets_locked_but_button_hidden_in_settings_counts_as_done_by_hand(tmp_path):
+    """Windows locks the Widgets policy, but the user turned the Widgets button off in Settings themselves."""
+    from frameboost.demo import FakeWindows, demo_registry
+    from frameboost.backup import BackupStore
+    from frameboost.logs import setup_logging
+    from frameboost.system import RegValue
+    reg = demo_registry()
+    log = setup_logging(tmp_path / "l.log")
+    eng = TweakEngine(TweakContext(reg, FakeWindows(), BackupStore(tmp_path / "b.json", reg, log), log))
+    t = eng.get("widgets_off")
+    adv = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+
+    reg.write("HKCU", adv, "TaskbarDa", RegValue(0, "REG_DWORD"))
+    assert t.done_by_hand(eng.ctx) is None                     # not locked: FrameBoost can do the real thing
+    assert t.available(eng.ctx) is None
+
+    reg.protected.add(("HKLM", r"software\policies\microsoft\dsh"))
+    hand = t.done_by_hand(eng.ctx)
+    assert hand and "Settings" in hand and "nothing more to do" in hand
+    assert t.available(eng.ctx)                                 # still can't be ticked or applied
+    res = eng.apply({"widgets_off": None}, lambda msg: True)[0]
+    assert not res.ok
+    assert reg.read("HKCU", adv, "TaskbarDa").value == 0       # FrameBoost only reads the user's own choice
+
+    reg.write("HKCU", adv, "TaskbarDa", RegValue(1, "REG_DWORD"))
+    assert t.done_by_hand(eng.ctx) is None                     # button still showing: keep the hint
+    assert "Settings > Personalization > Taskbar" in t.available(eng.ctx)
+    reg.delete("HKCU", adv, "TaskbarDa")
+    assert t.done_by_hand(eng.ctx) is None

@@ -66,6 +66,10 @@ class Tweak(ABC):
         """None if this tweak can be used on this PC, otherwise the reason it can't."""
         return None
 
+    def done_by_hand(self, ctx: TweakContext) -> str | None:
+        """When Windows locks this tweak: what you've already done yourself instead (e.g. in Settings), if anything."""
+        return None
+
     def after_undo(self, ctx: TweakContext) -> None:
         """Called after this tweak's settings were restored (e.g. to apply them live)."""
 

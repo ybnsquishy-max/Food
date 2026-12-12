@@ -604,6 +604,9 @@ class HomePage(ctk.CTkFrame):
                 except StopIteration:
                     continue
                 if t.available(eng.ctx):
+                    if t.done_by_hand(eng.ctx):            # Windows locks it, but you did it in Settings
+                        total += 1
+                        done += 1
                     continue
                 total += 1
                 st = t.status(eng.ctx)
@@ -854,13 +857,14 @@ class TweaksPage(ctk.CTkFrame):
     def _row(self, t: Tweak) -> ctk.CTkFrame:
         eng = self.app.engine
         status, unavailable = self.statuses.get(t.id, (None, None))
+        hand = t.done_by_hand(eng.ctx) if unavailable else None     # locked by Windows, but you did it in Settings
         c = card(self.list)
         c.grid_columnconfigure(1, weight=1)
         box = ctk.CTkCheckBox(c, text="", variable=self.checks[t.id], width=24, command=self.update_summary)
         box.grid(row=0, column=0, rowspan=2, padx=(16, 8), pady=(14, 0), sticky="nw")
         top = ctk.CTkFrame(c, fg_color="transparent")
         top.grid(row=0, column=1, sticky="ew", pady=(12, 0))
-        dim = MUTED if unavailable else TEXT
+        dim = MUTED if unavailable and not hand else TEXT
         ctk.CTkLabel(top, text=t.name, text_color=dim, font=ctk.CTkFont(size=14, weight="bold")).pack(side="left")
         if t.effect:
             chip(top, t.effect.upper(), EFFECT_COLORS.get(t.effect, ("#E5E7EB", "#1F2633")),
@@ -881,11 +885,14 @@ class TweaksPage(ctk.CTkFrame):
         if t.options:
             ctk.CTkOptionMenu(right, values=list(t.options.values()), variable=self.choices[t.id], width=180, height=28).pack(
                 side="right", padx=(0, 8))
-        ctk.CTkLabel(c, text=t.brief or t.what_it_does, text_color=MUTED if unavailable else BODY, anchor="w", justify="left",
+        ctk.CTkLabel(c, text=t.brief or t.what_it_does, text_color=MUTED if unavailable and not hand else BODY, anchor="w", justify="left",
                      wraplength=640).grid(row=1, column=1, sticky="w", pady=(2, 0))
         foot = ctk.CTkFrame(c, fg_color="transparent")
         foot.grid(row=2, column=1, columnspan=2, sticky="ew", padx=(0, 14), pady=(2, 10))
-        if unavailable:
+        if hand:
+            box.configure(state="disabled")
+            state, col = f"✓ Done in Windows Settings  ·  {hand}", GREEN
+        elif unavailable:
             box.configure(state="disabled")
             state, col = f"Not available on this PC: {unavailable}", AMBER
         elif status and status.applied:
