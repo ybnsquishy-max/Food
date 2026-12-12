@@ -45,6 +45,7 @@ def _widgets_button_hidden(ctx: TweakContext) -> str | None:
                 "Widgets stays closed unless you open it, so there's nothing more to do.")
     return None
 WIN10 = _build_below(22000, "Windows 10 only (Windows 11 has a different setting for this)")
+WIN11.version_only = WIN10.version_only = True       # type: ignore[attr-defined]  # hidden on the other Windows
 
 
 class SimpleTweak(RegistryTweak):
@@ -61,8 +62,8 @@ class SimpleTweak(RegistryTweak):
     def available(self, ctx: TweakContext) -> str | None:
         return (self._available(ctx) if self._available else None) or self.blocked(ctx)
 
-    def done_by_hand(self, ctx: TweakContext) -> str | None:
-        if not self._by_hand or not self.blocked(ctx):
+    def done_by_hand(self, ctx: TweakContext, locked: bool = False) -> str | None:
+        if not self._by_hand or not (locked or self.blocked(ctx)):
             return None
         try:
             return self._by_hand(ctx)
@@ -71,6 +72,9 @@ class SimpleTweak(RegistryTweak):
 
     def describe_state(self, applied: bool) -> str:
         return self._on if applied else self._off
+
+    def other_windows(self, ctx: TweakContext) -> bool:
+        return bool(self._available and getattr(self._available, "version_only", False) and self._available(ctx))
 
 
 class VrrTweak(DxGlobalSettingTweak):
@@ -208,6 +212,15 @@ MORE_TWEAKS: list[Any] = [
       "but some (Mail, Phone Link) won't notify you while closed.", "Less background activity",
       [("HKCU", r"Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications", "GlobalUserDisabled", 1, 0)],
       available=WIN10, on="Off", off="Allowed"),
+    S("background_apps_11", "Stop apps running in the background", "Background",
+      "Store apps can't keep running in the background when you're not using them.",
+      "Windows 11 took away the single \"Let apps run in the background\" switch, so this uses Windows' own policy for it "
+      "(\"Let Windows apps run in the background: Force Deny\"). Saves a little CPU, memory and internet. Apps you open work "
+      "normally, but Store apps such as Phone Link or WhatsApp may not notify you while they're closed. Programs you install "
+      "yourself, like Steam, Discord or Chrome, aren't affected.", "Less background activity",
+      [("HKLM", r"SOFTWARE\Policies\Microsoft\Windows\AppPrivacy", "LetAppsRunInBackground", 2, None)],
+      available=WIN11, on="Off", off="Allowed",
+      note="While it's on, Windows Settings may say some settings are managed by your organization: that's this policy."),
     S("edge_background", "Stop Microsoft Edge running in the background", "Background",
       "Edge fully closes when you close it, instead of staying loaded.",
       "Turns off Edge's \"Startup boost\" and \"Continue running background extensions and apps when Edge is closed\" "
@@ -232,7 +245,7 @@ MORE_TWEAKS: list[Any] = [
       [("HKLM", r"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization", "DODownloadMode", 0, None)],
       on="Microsoft only", off="Shares with other PCs"),
     S("widgets_off", "Turn off Widgets", "Background",
-      "Removes the news/weather Widgets board and its background updates.",
+      "Removes the news/weather Widgets board (Windows 11's News and interests) and its background updates.",
       "Turns off Windows 11's Widgets (the news and weather board) with its official policy.", "Less background activity",
       [("HKLM", r"SOFTWARE\Policies\Microsoft\Dsh", "AllowNewsAndInterests", 0, 1)], available=WIN11, on="Off", off="On",
       hint="You can still hide the Widgets button yourself: Settings > Personalization > Taskbar > Widgets: Off",

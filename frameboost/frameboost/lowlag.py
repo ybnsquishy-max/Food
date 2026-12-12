@@ -87,6 +87,7 @@ STEPS: dict[str, str] = {
     "edge_background": "Edge stops running (and using the internet) after you close it",
     "chrome_background": "Chrome stops running (and using the internet) after you close it",
     "background_apps": "Store apps can't keep running and using the internet in the background",
+    "background_apps_11": "Store apps can't keep running and using the internet in the background",
 }
 
 
@@ -119,6 +120,8 @@ def make_plan(engine: Any, fortnite_path: Any = None) -> Plan:
         try:
             t = engine.get(tid)
         except StopIteration:
+            continue
+        if t.other_windows(ctx):                  # made for the other Windows version: not worth listing
             continue
         reason = t.available(ctx)
         if reason:

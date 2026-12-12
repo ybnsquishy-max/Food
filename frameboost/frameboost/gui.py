@@ -799,15 +799,16 @@ class TweaksPage(ctk.CTkFrame):
     # ---- what's visible
     def visible(self) -> list[Tweak]:
         eng = self.app.engine
+        mine = [t for t in eng.tweaks if not t.other_windows(eng.ctx)]     # Windows 10-only tweaks aren't shown on 11, and back
         q = self.search.get().strip().lower()
         if q:
-            return [t for t in eng.tweaks if q in f"{t.name} {t.brief} {t.category} {t.what_it_does}".lower()]
+            return [t for t in mine if q in f"{t.name} {t.brief} {t.category} {t.what_it_does}".lower()]
         tab = self.tab.get()
         if tab == "All":
-            return list(eng.tweaks)
+            return mine
         if tab == "For my PC":
-            return [eng.get(tid) for tid in self.recommended]
-        return [t for t in eng.tweaks if t.category == tab]
+            return [t for t in (eng.get(tid) for tid in self.recommended) if not t.other_windows(eng.ctx)]
+        return [t for t in mine if t.category == tab]
 
     def refresh(self) -> None:
         if not self.statuses:

@@ -66,9 +66,14 @@ class Tweak(ABC):
         """None if this tweak can be used on this PC, otherwise the reason it can't."""
         return None
 
-    def done_by_hand(self, ctx: TweakContext) -> str | None:
-        """When Windows locks this tweak: what you've already done yourself instead (e.g. in Settings), if anything."""
+    def done_by_hand(self, ctx: TweakContext, locked: bool = False) -> str | None:
+        """When Windows locks this tweak: what you've already done yourself instead (e.g. in Settings), if anything.
+        `locked` says Windows has just refused the change, so there's no need to check for the lock again."""
         return None
+
+    def other_windows(self, ctx: TweakContext) -> bool:
+        """True if this tweak is made for the other Windows version (10 vs 11). Those are left out of the lists."""
+        return False
 
     def after_undo(self, ctx: TweakContext) -> None:
         """Called after this tweak's settings were restored (e.g. to apply them live)."""
@@ -625,7 +630,11 @@ class TweakEngine:
             tweak = self.get(tweak_id)
             reason = tweak.available(self.ctx)
             if reason:
-                results.append(ApplyResult(tweak_id, False, f"Not available on this PC: {reason}"))
+                hand = tweak.done_by_hand(self.ctx)
+                if hand:
+                    results.append(ApplyResult(tweak_id, True, f"Nothing to change. {hand}"))
+                else:
+                    results.append(ApplyResult(tweak_id, False, f"Not available on this PC: {reason}"))
                 continue
             try:
                 msg = tweak.apply(self.ctx, option)
@@ -636,8 +645,13 @@ class TweakEngine:
                 undo = self.ctx.backup.restore(tweak_id)
                 rolled = " Partial changes were undone." if undo and all(r.ok for r in undo) else ""
                 if isinstance(exc, ProtectedSettingError):         # locked by Windows: say what to do instead
+                    hand = tweak.done_by_hand(self.ctx, locked=True)
                     hint = getattr(tweak, "manual_hint", "")
-                    results.append(ApplyResult(tweak_id, False, f"{exc}" + (f" {hint}." if hint else "")))
+                    if hand:                                        # ...unless you already did it yourself
+                        self.ctx.log.info("LOCKED  %s: Windows locks it; already done in Settings", tweak_id)
+                        results.append(ApplyResult(tweak_id, True, f"Windows locks the full switch on this PC, but that's fine. {hand}"))
+                    else:
+                        results.append(ApplyResult(tweak_id, False, f"{exc}" + (f" {hint}." if hint else "")))
                 else:
                     results.append(ApplyResult(tweak_id, False, f"{exc}{rolled}"))
         return results

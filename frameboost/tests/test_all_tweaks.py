@@ -162,7 +162,7 @@ def test_widgets_locked_but_button_hidden_in_settings_counts_as_done_by_hand(tmp
     assert hand and "Settings" in hand and "nothing more to do" in hand
     assert t.available(eng.ctx)                                 # still can't be ticked or applied
     res = eng.apply({"widgets_off": None}, lambda msg: True)[0]
-    assert not res.ok
+    assert res.ok and res.message.startswith("Nothing to change")   # not a problem: you did what Windows allows
     assert reg.read("HKCU", adv, "TaskbarDa").value == 0       # FrameBoost only reads the user's own choice
 
     reg.write("HKCU", adv, "TaskbarDa", RegValue(1, "REG_DWORD"))
@@ -170,3 +170,88 @@ def test_widgets_locked_but_button_hidden_in_settings_counts_as_done_by_hand(tmp
     assert "Settings > Personalization > Taskbar" in t.available(eng.ctx)
     reg.delete("HKCU", adv, "TaskbarDa")
     assert t.done_by_hand(eng.ctx) is None
+
+
+def test_locks_are_remembered_between_runs_until_windows_updates(tmp_path):
+    from frameboost.system import LockMemory
+    f = tmp_path / "locked.json"
+    m = LockMemory(f, "26100")
+    assert not m.keys
+    m.add("HKLM", r"SOFTWARE\Policies\Microsoft\Dsh")
+    assert LockMemory(f, "26100").keys == {("HKLM", r"software\policies\microsoft\dsh")}
+    assert not LockMemory(f, "26200").keys                      # after a Windows update FrameBoost checks again
+    f.write_text("not json")
+    assert not LockMemory(f, "26100").keys
+
+
+def _widgets_engine(tmp_path, button_hidden):
+    from frameboost.demo import FakeWindows, demo_registry
+    from frameboost.backup import BackupStore
+    from frameboost.logs import setup_logging
+    from frameboost.system import ProtectedSettingError, RegValue, protected_message
+    reg = demo_registry()
+    adv = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+    reg.write("HKCU", adv, "TaskbarDa", RegValue(0 if button_hidden else 1, "REG_DWORD"))
+    log = setup_logging(tmp_path / "l.log")
+    eng = TweakEngine(TweakContext(reg, FakeWindows(), BackupStore(tmp_path / "b.json", reg, log), log))
+    orig = reg.write
+
+    def write(hive, path, name, value):                         # Windows refuses only when the change is tried
+        if name == "AllowNewsAndInterests":
+            raise ProtectedSettingError(protected_message(name))
+        orig(hive, path, name, value)
+    reg.write = write
+    return eng
+
+
+def test_widgets_refused_at_apply_time_but_button_already_off_is_not_a_problem(tmp_path):
+    eng = _widgets_engine(tmp_path, button_hidden=True)
+    assert eng.get("widgets_off").available(eng.ctx) is None   # looked changeable until Windows refused
+    res = eng.apply({"widgets_off": None}, lambda msg: True)[0]
+    assert res.ok and "Windows locks the full switch" in res.message and "Settings" in res.message
+    assert not eng.ctx.backup.has_backup("widgets_off")        # nothing was changed
+
+
+def test_widgets_refused_at_apply_time_with_button_on_still_explains(tmp_path):
+    eng = _widgets_engine(tmp_path, button_hidden=False)
+    res = eng.apply({"widgets_off": None}, lambda msg: True)[0]
+    assert not res.ok and "Windows blocked this change" in res.message and "Settings > Personalization" in res.message
+
+
+def test_locked_and_done_by_hand_counts_as_nothing_to_change(tmp_path):
+    from frameboost.demo import FakeWindows, demo_registry
+    from frameboost.backup import BackupStore
+    from frameboost.logs import setup_logging
+    from frameboost.system import RegValue
+    reg = demo_registry()
+    reg.protected.add(("HKLM", r"software\policies\microsoft\dsh"))
+    reg.write("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "TaskbarDa", RegValue(0, "REG_DWORD"))
+    log = setup_logging(tmp_path / "l.log")
+    eng = TweakEngine(TweakContext(reg, FakeWindows(), BackupStore(tmp_path / "b.json", reg, log), log))
+    res = eng.apply({"widgets_off": None}, lambda msg: True)[0]
+    assert res.ok and res.message.startswith("Nothing to change")
+
+
+def test_windows_11_background_apps_policy_and_undo(tmp_path):
+    reg = demo_registry()
+    _, _, eng = engine(tmp_path, reg)
+    t = eng.get("background_apps_11")
+    key = ("HKLM", r"SOFTWARE\Policies\Microsoft\Windows\AppPrivacy", "LetAppsRunInBackground")
+    assert t.available(eng.ctx) is None and not t.other_windows(eng.ctx)
+    assert eng.get("background_apps").other_windows(eng.ctx)       # the Windows 10 switch isn't listed on 11
+    assert eng.get("news_interests").other_windows(eng.ctx)        # on 11 that's Widgets
+    assert not eng.get("widgets_off").other_windows(eng.ctx)
+    assert reg.read(*key) is None and not t.status(eng.ctx).applied
+    assert eng.apply({"background_apps_11": None}, lambda m: True)[0].ok
+    assert reg.read(*key).value == 2 and t.status(eng.ctx).applied
+    eng.undo("background_apps_11")
+    assert reg.read(*key) is None
+
+
+def test_windows_10_hides_the_windows_11_tweaks(tmp_path):
+    reg = demo_registry()
+    reg.write("HKLM", r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber", RegValue("19045", "REG_SZ"))
+    _, _, eng = engine(tmp_path, reg)
+    assert eng.get("background_apps_11").other_windows(eng.ctx) and eng.get("widgets_off").other_windows(eng.ctx)
+    assert not eng.get("background_apps").other_windows(eng.ctx) and eng.get("background_apps").available(eng.ctx) is None
+    assert not eng.get("power_plan").other_windows(eng.ctx)

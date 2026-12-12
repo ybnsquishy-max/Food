@@ -5,6 +5,7 @@ Everything that touches the system goes through `Registry` and `Runner`, so the 
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -63,15 +64,48 @@ class Registry(Protocol):
     def list_values(self, hive: str, path: str) -> dict[str, RegValue]: ...
 
 
+class LockMemory:
+    """Registry keys Windows refused to let FrameBoost change, remembered between runs (locked.json).
+
+    Some settings are locked by Windows in a way that only shows when a change is actually tried, so after one refusal
+    FrameBoost greys the tweak out instead of offering it again and again. The list is tied to the Windows build:
+    after a Windows update, FrameBoost forgets it and checks again."""
+
+    def __init__(self, path: Path, build: str | None) -> None:
+        self.path, self.build = path, str(build or "")
+        self.keys: set[tuple[str, str]] = set()
+        try:
+            d = json.loads(path.read_text(encoding="utf-8"))
+            if str(d.get("windows_build", "")) == self.build:
+                self.keys = {(h, p.lower()) for h, p in d.get("locked", [])}
+        except Exception:
+            pass
+
+    def add(self, hive: str, path: str) -> None:
+        self.keys.add((hive, path.lower()))
+        try:
+            self.path.write_text(json.dumps({"windows_build": self.build, "locked": sorted(self.keys)}, indent=1), encoding="utf-8")
+        except Exception:
+            pass
+
+
 class WindowsRegistry:
     """The real registry (64-bit view)."""
 
-    def __init__(self) -> None:
+    def __init__(self, remember: Path | None = None) -> None:
         import winreg  # only exists on Windows
         self._w = winreg
         self._hives = {"HKCU": winreg.HKEY_CURRENT_USER, "HKLM": winreg.HKEY_LOCAL_MACHINE}
         self._view = winreg.KEY_WOW64_64KEY
-        self.denied: set[tuple[str, str]] = set()     # keys Windows refused to let us write this session
+        self.denied: set[tuple[str, str]] = set()     # keys Windows refused to let us write
+        self._memory: LockMemory | None = None
+        if remember is not None:
+            try:
+                b = self.read("HKLM", r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber")
+            except Exception:
+                b = None
+            self._memory = LockMemory(remember, b.value if b else None)
+            self.denied |= self._memory.keys
 
     def _open(self, hive: str, path: str, access: int):
         return self._w.OpenKey(self._hives[hive], path, 0, access | self._view)
@@ -92,6 +126,8 @@ class WindowsRegistry:
                 self._w.SetValueEx(k, name, 0, REG_TYPES[value.type], value.value)
         except PermissionError as exc:
             self.denied.add((hive, path.lower()))
+            if self._memory is not None:
+                self._memory.add(hive, path)
             raise ProtectedSettingError(protected_message(reg_path(hive, path, name))) from exc
         except OSError as exc:
             raise SystemError_(f"Can't write {reg_path(hive, path, name)}: {exc}") from exc

@@ -81,7 +81,7 @@ def _gpu_features(name: str) -> dict[str, bool]:
 
 BASE_RECOMMENDED = ["power_plan", "game_mode", "game_dvr", "windowed_opt", "vrr_windowed", "mouse_accel", "power_throttling",
                     "notifications_off", "gamebar_tips", "gamebar_controller", "sticky_keys", "filter_keys", "toggle_keys",
-                    "delivery_optimization", "edge_background", "chrome_background", "store_autoupdate", "background_apps",
+                    "delivery_optimization", "edge_background", "chrome_background", "store_autoupdate", "background_apps", "background_apps_11",
                     "widgets_off", "news_interests", "silent_apps", "tips_off", "welcome_experience", "finish_setup_nag",
                     "end_task", "file_extensions"]
 

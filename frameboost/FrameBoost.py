@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         from frameboost.system import WindowsRegistry
         data = data_dir()
-        registry, runner = WindowsRegistry(), SubprocessRunner()
+        registry, runner = WindowsRegistry(remember=data / "locked.json"), SubprocessRunner()
         from frameboost.system import set_mouse_acceleration
         from frameboost.tweaks import clean_targets
         cleaner, mouse = clean_targets, set_mouse_acceleration       # the real system, only here
