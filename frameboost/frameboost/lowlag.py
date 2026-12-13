@@ -7,6 +7,7 @@ program can't do for you (plugging in a cable, picking a server region, NVIDIA R
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from .tweaks import Risk, Tweak, TweakContext, TweakStatus
@@ -112,6 +113,34 @@ class Plan:
         return sum(1 for s in self.steps if s.state == "todo")
 
 
+def screen_hz(ctx: TweakContext) -> int | None:
+    """The refresh rate the main screen runs at once the plan is done: its highest rate, since the plan switches to it."""
+    try:
+        r = ctx.refresh_rates() if ctx.refresh_rates else None
+    except Exception:
+        return None
+    if not r or not isinstance(r[1], int) or r[1] < 30:
+        return None
+    return max(r)
+
+
+def fps_cap_to_raise(current: str | None, hz: int | None) -> int | None:
+    """If Fortnite's frame rate limit is well below the screen's refresh rate, the rate to raise it to.
+
+    A limit of 60 FPS on a 144 Hz screen makes every frame wait up to 17 ms instead of 7 ms. Unlimited (0) and limits
+    near the refresh rate are left alone: G-Sync/FreeSync players often cap a few FPS under it on purpose (NVIDIA Reflex
+    itself caps 144 Hz at about 138), so only a limit more than 15% below it is raised."""
+    if not hz or current is None:
+        return None
+    try:
+        cap = float(current)
+    except ValueError:
+        return None
+    if cap <= 0 or cap >= hz * 0.85:
+        return None
+    return hz
+
+
 def make_plan(engine: Any, fortnite_path: Any = None) -> Plan:
     """Work out what one click would change on this PC. Only reads."""
     from . import fortnite
@@ -134,11 +163,20 @@ def make_plan(engine: Any, fortnite_path: Any = None) -> Plan:
             plan.steps.append(Step(tid, t.name, why, "todo", st.detail))
             plan.selected[tid] = "high" if tid == "power_plan" else None
     label = "Fortnite: competitive settings"
-    why = "Performance rendering mode, V-Sync and motion blur off, low shadows and effects: more FPS and less delay on your processor"
+    why = ("Performance rendering mode, V-Sync and motion blur off, low shadows and effects, and a frame rate limit far below "
+           "your screen's refresh rate raised to match it: more FPS and less delay")
     if fortnite_path is None:
         plan.steps.append(Step("fortnite_settings", label, why, "skip", "Fortnite's settings file wasn't found (start Fortnite once)"))
     else:
-        ft = fortnite.FortniteSettingsTweak(fortnite_path, dict(fortnite.PRESETS["competitive"]))   # FPS limit left as you have it
+        values = dict(fortnite.PRESETS["competitive"])
+        try:
+            current = fortnite.read_values(Path(fortnite_path).read_bytes(), ["FrameRateLimit"]).get("FrameRateLimit")
+        except OSError:
+            current = None
+        raise_to = fps_cap_to_raise(current, screen_hz(ctx))
+        if raise_to:                                  # first, so the confirm list shows it before the graphics settings
+            values = {"FrameRateLimit": f"{float(raise_to):.6f}", **values}
+        ft = fortnite.FortniteSettingsTweak(fortnite_path, values)    # otherwise your FPS limit is left as you have it
         try:
             changes = ft.preview()
         except Exception as exc:
@@ -146,7 +184,11 @@ def make_plan(engine: Any, fortnite_path: Any = None) -> Plan:
         else:
             if changes:
                 plan.fortnite, plan.fortnite_changes = ft, changes
-                plan.steps.append(Step("fortnite_settings", label, why, "todo", f"{len(changes)} setting{'s' if len(changes) != 1 else ''} to change"))
+                detail = f"{len(changes)} setting{'s' if len(changes) != 1 else ''} to change"
+                for name, before, after in changes:
+                    if name == fortnite.LABELS["FrameRateLimit"]:
+                        detail += f", including the frame rate limit ({before} → {after})"
+                plan.steps.append(Step("fortnite_settings", label, why, "todo", detail))
             else:
                 plan.steps.append(Step("fortnite_settings", label, why, "done", "already set"))
     return plan
@@ -161,7 +203,9 @@ def manual_steps(report: Any, nvidia: bool, game: str = "Fortnite") -> list[tupl
                 out.append((f.fix, f.message))
     if nvidia:
         out.append((f"In {game}: turn on NVIDIA Reflex Low Latency: On + Boost",
-                    "The biggest single cut in input delay there is. It's in the game's video/graphics settings."))
+                    "The biggest single cut in input delay there is. It's in the game's graphics settings. FrameBoost can't "
+                    "switch it on for you: the game doesn't publish how it stores this setting, and a wrong guess could reset "
+                    "your settings."))
     out.append((f"In {game}: pick the Matchmaking Region with the lowest ping",
                 "Ping is mostly distance to the server, so the nearest region is the only way to really lower it."))
     out.append(("Pause downloads on every device at home while you play",

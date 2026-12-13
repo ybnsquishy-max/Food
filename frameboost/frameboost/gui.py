@@ -1783,11 +1783,11 @@ class LagPage(ctk.CTkFrame):
             ctk.CTkLabel(c, text=st.label, text_color=TEXT if st.state != "skip" else MUTED, anchor="w",
                          font=ctk.CTkFont(size=14, weight="bold")).grid(row=0, column=1, sticky="w", pady=(10, 0))
             ctk.CTkLabel(c, text=st.why[0].upper() + st.why[1:] + ".", text_color=BODY if st.state != "skip" else MUTED, anchor="w",
-                         justify="left", wraplength=620).grid(row=1, column=1, sticky="w", pady=(0, 10))
+                         justify="left", wraplength=560).grid(row=1, column=1, sticky="w", pady=(0, 10))
             side = ctk.CTkFrame(c, fg_color="transparent", width=1, height=1)
             side.grid(row=0, column=2, rowspan=2, sticky="e", padx=16)
             ctk.CTkLabel(side, text=word.upper(), text_color=color, font=ctk.CTkFont(size=11, weight="bold")).pack(anchor="e")
-            ctk.CTkLabel(side, text=st.detail, text_color=MUTED, font=ctk.CTkFont(size=12), wraplength=260,
+            ctk.CTkLabel(side, text=st.detail, text_color=MUTED, font=ctk.CTkFont(size=12), wraplength=230,
                          justify="right").pack(anchor="e")
             row += 1
         if report is None:
