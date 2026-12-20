@@ -15,7 +15,6 @@
 <link rel="icon" type="image/png" sizes="32x32" href="icons/surge-32.png">
 <link rel="icon" type="image/svg+xml" href="icons/surge.svg">
 <link rel="apple-touch-icon" href="icons/surge-180.png">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -218,46 +217,9 @@
     margin-bottom:12px;
   }
 
-  /* ---------- wind map ---------- */
-  .wm-panel{margin-top:14px;}
-  .wm-head{display:flex; justify-content:space-between; align-items:baseline; gap:12px; flex-wrap:wrap; margin-bottom:10px;}
-  .wm-head .panel-label{margin-bottom:0;}
-  .wm-when{font-family:'IBM Plex Mono',monospace; font-size:13px; color:var(--brass-bright);}
-  #windMap{height:360px; border-radius:12px; overflow:hidden; border:1px solid rgba(159,184,200,0.2); background:#0B2436;}
-  #windMap.wm-dark .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.9) saturate(0.65);}
-  #windMap .leaflet-bar{border:1px solid rgba(159,184,200,0.3); box-shadow:0 2px 8px rgba(0,0,0,.35); border-radius:10px; overflow:hidden;}
-  #windMap .leaflet-bar a{background:rgba(15,48,73,0.92); color:var(--white-ish); border-bottom-color:rgba(159,184,200,0.2); width:34px; height:34px; line-height:34px;}
-  #windMap .leaflet-bar a:hover{background:var(--navy-panel-2);}
-  #windMap .leaflet-control-attribution{background:rgba(10,34,51,0.72); color:var(--fog); font-size:10px; border-top-left-radius:6px;}
-  #windMap .leaflet-control-attribution a{color:var(--brass-bright);}
-  #windMap .leaflet-popup-content-wrapper, #windMap .leaflet-popup-tip{background:#0F3049; color:var(--white-ish); box-shadow:0 6px 20px rgba(0,0,0,.4);}
-  #windMap .leaflet-popup-content{font-size:13px; line-height:1.45; margin:10px 14px;}
-  #windMap .leaflet-popup-close-button{color:var(--fog);}
-  .wm-seg{display:inline-flex; border:1px solid rgba(159,184,200,0.3); border-radius:999px; overflow:hidden;}
-  .wm-seg button{background:transparent; color:var(--fog); border:none; padding:5px 12px; font:600 12.5px 'Inter',sans-serif; cursor:pointer;}
-  .wm-seg button.on{background:var(--brass-bright); color:#0A2233;}
-  @media(max-width:480px){ #windMap{height:320px;} }
-  .wm-msg{display:flex; align-items:center; justify-content:center; height:100%; padding:16px; text-align:center; color:var(--fog); font-size:14px;}
-  .wm-tl{position:relative; height:78px; margin-top:12px; border-radius:10px; background:rgba(10,34,51,0.55); border:1px solid rgba(159,184,200,0.15); touch-action:pan-y;}
-  .wm-tl canvas{position:absolute; left:0; top:0; width:100%; height:100%; display:block;}
-  .wm-tl input{position:absolute; inset:0; width:100%; height:100%; margin:0; background:transparent; -webkit-appearance:none; appearance:none; cursor:pointer;}
-  .wm-tl input:focus-visible{outline:2px solid var(--brass-bright); outline-offset:2px; border-radius:10px;}
-  .wm-tl input::-webkit-slider-runnable-track{height:100%; background:transparent; border:none;}
-  .wm-tl input::-moz-range-track{height:100%; background:transparent; border:none;}
-  .wm-tl input::-webkit-slider-thumb{-webkit-appearance:none; appearance:none; width:16px; height:78px; border-radius:8px; background:rgba(227,169,79,0.22); border:2px solid var(--brass-bright); box-shadow:0 0 0 1px rgba(10,34,51,.6);}
-  .wm-tl input::-moz-range-thumb{width:12px; height:74px; border-radius:8px; background:rgba(227,169,79,0.22); border:2px solid var(--brass-bright);}
-  .wm-tl-foot{display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-top:10px;}
-  .wm-peak{font-size:13px; color:var(--fog); line-height:1.4;}
-  .wm-peak b{color:var(--white-ish);}
-  .wm-tl-btns{display:flex; gap:6px;}
-  .wm-tl-btns button{background:var(--navy-panel-2); color:var(--white-ish); border:1px solid rgba(159,184,200,0.25); border-radius:8px; padding:7px 11px; font:600 12.5px 'Inter',sans-serif; cursor:pointer;}
-  .wm-tl-btns button.peak{border-color:rgba(232,92,80,.6);}
-  .wm-legend{display:flex; flex-wrap:wrap; gap:6px 14px; margin-top:10px; font-size:12px; color:var(--fog);}
-  .wm-legend i{display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:5px; vertical-align:-1px;}
-  .wm-icon svg{position:absolute; left:0; top:0; width:44px; height:44px; filter:drop-shadow(0 1px 1px rgba(10,34,51,.6));}
-  .wm-icon b{position:absolute; left:50%; bottom:-6px; transform:translateX(-50%); font:700 10px/1 'IBM Plex Mono',monospace; color:#0A2233; background:rgba(255,255,255,.85); border-radius:4px; padding:1px 3px;}
-  .wm-icon.home svg{width:52px; height:52px; left:-4px; top:-4px;}
-  .wm-icon.home::before{content:''; position:absolute; left:4px; top:4px; width:36px; height:36px; border-radius:50%; border:2px solid #0A2233; background:rgba(227,169,79,.25);}
+  /* ---------- sheltered beaches ---------- */
+  #shelterPanel .shelter{margin-top:0; padding-top:0; border-top:0;}
+  #dataView > .panel + .panel{margin-top:14px;}
   .shelter{margin-top:16px; padding-top:14px; border-top:1px solid rgba(159,184,200,0.15);}
   .shelter h3{margin:0 0 4px; font-size:15px; font-weight:700;}
   .shelter .now-line{font-size:13px; color:var(--fog); margin-bottom:12px;}
@@ -271,24 +233,6 @@
   .shelter .advice{font-size:14px; line-height:1.5; margin:12px 0 0;}
   .shelter .advice b{color:var(--white-ish);}
   .shelter .fineprint{font-size:12px; color:var(--fog-dim); margin-top:8px; line-height:1.5;}
-  .leaflet-container{font-family:'Inter',sans-serif;}
-  .wm-lines{position:absolute; left:0; top:0; pointer-events:none;}
-  .wm-toggles{display:flex; flex-wrap:wrap; gap:8px; margin-top:10px;}
-  .wm-toggles label{display:inline-flex; align-items:center; gap:6px; font-size:12.5px; color:var(--white-ish); background:var(--navy-panel-2); border:1px solid rgba(159,184,200,0.25); border-radius:999px; padding:5px 11px; cursor:pointer;}
-  .wm-toggles input{accent-color:var(--brass-bright); margin:0;}
-  .wm-leg-title{font-family:'IBM Plex Mono',monospace; font-size:10.5px; letter-spacing:.12em; text-transform:uppercase; color:var(--fog-dim); min-width:42px;}
-  .wm-legend i.ln{width:16px; height:5px; border-radius:3px; vertical-align:2px;}
-  .wm-note{font-size:12.5px; color:var(--fog); margin:8px 0 0; min-height:0;}
-  .wm-note:empty{display:none;}
-  .beach-list{display:grid; gap:4px; margin-top:10px;}
-  .beach-list:empty{display:none;}
-  .bl-title{font-family:'IBM Plex Mono',monospace; font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--fog-dim); margin-bottom:2px;}
-  .bl-row{display:grid; grid-template-columns:12px 1fr auto auto; align-items:center; gap:8px; width:100%; text-align:left; background:var(--navy-panel-2); border:1px solid rgba(159,184,200,0.15); border-radius:8px; padding:8px 10px; color:var(--white-ish); font:500 13.5px 'Inter',sans-serif; cursor:pointer;}
-  .bl-dot{width:10px; height:10px; border-radius:50%; border:2px solid #0A2233;}
-  .bl-name{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
-  .bl-face{font-size:12px; color:var(--fog);}
-  .bl-cls{font-size:12px; font-weight:700;}
-  .bl-cls.off{color:#5FD3A2;} .bl-cls.cross{color:#F0C98A;} .bl-cls.on{color:#F4A39A;}
 
   .compass-wrap{display:flex; align-items:center; gap:16px;}
   .compass{width:112px; height:112px; position:relative; flex-shrink:0;}
@@ -761,53 +705,13 @@
       <div class="g-days" id="gDays"></div>
     </section>
 
-    <div class="panel wm-panel" id="windMapPanel">
-      <div class="wm-head">
-        <div class="panel-label">Wind map</div>
-        <div class="wm-when" id="wmWhen">Now</div>
-      </div>
-      <div id="windMap"><div class="wm-msg">Loading map…</div></div>
-      <div class="wm-tl" id="wmTl">
-        <canvas id="wmTlCanvas" aria-hidden="true"></canvas>
-        <input type="range" id="wmTime" min="0" max="71" value="0" step="1" aria-label="Forecast time">
-      </div>
-      <div class="wm-tl-foot">
-        <div class="wm-peak" id="wmPeak">—</div>
-        <div class="wm-tl-btns">
-          <button type="button" id="wmNow">Now</button>
-          <button type="button" id="wmPeakBtn" class="peak">⚡ Strongest</button>
-        </div>
-      </div>
-      <div class="wm-toggles" id="wmToggles">
-        <div class="wm-seg" id="wmStyle" role="group" aria-label="Map style">
-          <button type="button" data-style="map" class="on">Map</button>
-          <button type="button" data-style="satellite">Satellite</button>
-        </div>
-        <label><input type="checkbox" data-layer="lines" checked> Wind lines</label>
-        <label><input type="checkbox" data-layer="shores" checked> Sheltered shores</label>
-        <label><input type="checkbox" data-layer="arrows"> Arrows</label>
-      </div>
-      <div class="wm-legend">
-        <span class="wm-leg-title">Wind</span>
-        <span><i style="background:#3FA79A"></i>Light &lt;8 kn</span>
-        <span><i style="background:#E3A94F"></i>Moderate 8–15</span>
-        <span><i style="background:#E8833A"></i>Fresh 15–22</span>
-        <span><i style="background:#E85C50"></i>Strong 22+</span>
-      </div>
-      <div class="wm-legend">
-        <span class="wm-leg-title">Shore</span>
-        <span><i class="ln" style="background:#12A66B"></i>Sheltered</span>
-        <span><i class="ln" style="background:#E0A020"></i>Cross-shore</span>
-        <span><i class="ln" style="background:#E0483A"></i>Exposed</span>
-      </div>
-      <p class="wm-note" id="shoreNote"></p>
-      <div class="beach-list" id="beachList"></div>
+    <div class="panel g-panel" id="shelterPanel">
+      <div class="panel-label">Which beaches are sheltered · now</div>
       <div class="shelter" id="shelter">
-        <h3>Which beaches are sheltered?</h3>
         <div class="now-line" id="shelterNow">—</div>
         <div class="facing-grid" id="facingGrid"></div>
         <p class="advice" id="shelterAdvice"></p>
-        <p class="fineprint">A beach is sheltered when the wind blows off the land (offshore). "Facing" is the direction you look when you stand on the sand looking out to sea. Shore colours use the wind at each spot and the way the coastline faces there; tall headlands and cliffs can give extra shelter the map doesn't know about. Wind lines and arrows show where the wind is blowing to.</p>
+        <p class="fineprint">A beach is sheltered when the wind blows off the land (offshore). "Facing" is the direction you look when you stand on the sand looking out to sea. Tall headlands and cliffs can give extra shelter too.</p>
       </div>
     </div>
 
@@ -938,8 +842,6 @@
   <div id="pAudio" hidden></div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/canvg/2.1.2/canvg.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <!-- Original Wind & Tide Watch script -->
 <script>
 /* =========================================================
@@ -1217,7 +1119,6 @@ async function fetchAll(){
     renderWindTrend();
     renderWaveTrend();
     checkAlarms();
-    refreshWindMap();
   }catch(e){
     console.error('Fetch error:', e.message);
     showToast('Couldn\'t fetch current conditions — retrying in 1 minute.');
@@ -1225,451 +1126,13 @@ async function fetchAll(){
   }
 }
 
-/* ---------- Wind map ---------- */
-const WM = { map:null, layer:null, coastLayer:null, beachLayer:null, key:null, data:null, grid:null, bounds:null, fetchedAt:0, unit:null,
-  offset:0, req:0, timer:null, hourIdx:0, coast:null, coastReq:0, coastTimer:null, anim:null,
-  show:{ lines:true, arrows:false, shores:true } };
+/* ---------- Sheltered beaches (uses the wind right now) ---------- */
 const TO_KN = { kn:1, mph:0.868976, kmh:0.539957, ms:1.943844 };
 const FACINGS = [['N',0],['NE',45],['E',90],['SE',135],['S',180],['SW',225],['W',270],['NW',315]];
-const SHORE = { off:'#12A66B', cross:'#E0A020', on:'#E0483A' };
 const SHORE_TXT = { off:'Sheltered', cross:'Cross-shore', on:'Exposed' };
-const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
-const REDUCED_MOTION = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
 function toKn(v){ return v * (TO_KN[state.windUnit] || 1); }
-function windColor(speed){
-  const kn = toKn(speed);
-  if(kn < 8) return '#3FA79A';
-  if(kn < 15) return '#E3A94F';
-  if(kn < 22) return '#E8833A';
-  return '#E85C50';
-}
 function angDist(a, b){ const d = Math.abs(((a - b) % 360 + 360) % 360); return d > 180 ? 360 - d : d; }
 function shoreClass(facing, windFrom){ const d = angDist(facing, windFrom); return d <= 45 ? 'on' : d >= 135 ? 'off' : 'cross'; }
-function bearing(a, b){
-  const toR = Math.PI / 180, y = Math.sin((b[1] - a[1]) * toR) * Math.cos(b[0] * toR);
-  const x = Math.cos(a[0] * toR) * Math.sin(b[0] * toR) - Math.sin(a[0] * toR) * Math.cos(b[0] * toR) * Math.cos((b[1] - a[1]) * toR);
-  return (Math.atan2(y, x) / toR + 360) % 360;
-}
-
-function initWindMap(){
-  if(WM.map) return true;
-  const box = document.getElementById('windMap');
-  if(typeof L === 'undefined'){ box.innerHTML = '<div class="wm-msg">The map needs an internet connection. It will appear next time you are online.</div>'; return false; }
-  box.innerHTML = '';
-  WM.map = L.map(box, { zoomControl:true, scrollWheelZoom:false, attributionControl:true });
-  WM.map.attributionControl.setPrefix(false);
-  WM.bases = {
-    map: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 17,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · wind: Open-Meteo'
-    }),
-    satellite: L.layerGroup([
-      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-        maxZoom: 17, attribution: 'Imagery &copy; Esri, Maxar, Earthstar Geographics · wind: Open-Meteo'
-      }),
-      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', { maxZoom: 17 })
-    ])
-  };
-  setMapStyle(state.mapStyle === 'satellite' ? 'satellite' : 'map');
-  WM.map.createPane('coast').style.zIndex = 410;
-  WM.map.createPane('windlines').style.zIndex = 420;
-  WM.map.getPane('windlines').style.pointerEvents = 'none';
-  WM.coastLayer = L.layerGroup().addTo(WM.map);
-  WM.coastRenderer = L.canvas({ pane:'coast', padding:0.3 });
-  WM.beachLayer = L.layerGroup().addTo(WM.map);
-  WM.layer = L.layerGroup().addTo(WM.map);
-  WM.anim = createWindLines(WM.map);
-  WM.map.on('movestart zoomstart', () => WM.anim.pause());
-  WM.map.on('moveend', () => {
-    WM.anim.reset();
-    clearTimeout(WM.timer); WM.timer = setTimeout(() => loadWindGrid(false), 500);
-    clearTimeout(WM.coastTimer); WM.coastTimer = setTimeout(loadCoast, 900);
-  });
-  new ResizeObserver(() => {
-    if(!box.clientWidth) return;
-    WM.map.invalidateSize();
-    WM.anim.reset();
-    clearTimeout(WM.timer); WM.timer = setTimeout(() => loadWindGrid(false), 300);
-  }).observe(box);
-  new IntersectionObserver((entries) => { WM.anim.setVisible(entries[0].isIntersecting); }).observe(box);
-  return true;
-}
-
-function setMapStyle(style){
-  if(!WM.map) return;
-  Object.values(WM.bases).forEach(l => WM.map.removeLayer(l));
-  WM.bases[style].addTo(WM.map);
-  document.getElementById('windMap').classList.toggle('wm-dark', style === 'map');
-  document.querySelectorAll('#wmStyle button').forEach(b => b.classList.toggle('on', b.dataset.style === style));
-  if(state.mapStyle !== style){ state.mapStyle = style; saveState(); }
-}
-document.querySelectorAll('#wmStyle button').forEach(b => b.addEventListener('click', () => setMapStyle(b.dataset.style)));
-
-function refreshWindMap(){
-  if(!state.location || !initWindMap()) return;
-  const { lat, lon } = state.location;
-  const key = lat.toFixed(4) + ',' + lon.toFixed(4);
-  WM.map.invalidateSize();
-  if(WM.key !== key){
-    WM.key = key; WM.bounds = null; WM.coast = null; WM.offset = 0;
-    document.getElementById('wmTime').value = 0;
-    WM.map.setView([lat, lon], 12);
-  }
-  loadWindGrid(true);
-  loadCoast();
-}
-
-async function loadWindGrid(force){
-  if(!WM.map || !state.location) return;
-  const size = WM.map.getSize();
-  if(!size.x || !size.y) return;
-  const view = WM.map.getBounds();
-  const fresh = Date.now() - WM.fetchedAt < 10 * 60000 && WM.unit === state.windUnit;
-  if(!force && fresh && WM.bounds && WM.bounds.contains(view)){ drawWindMap(); return; }
-  const b = view.pad(0.15);
-  const cols = 6, rows = Math.max(4, Math.min(9, Math.round(cols * size.y / Math.max(size.x, 1))));
-  const pts = [[state.location.lat, state.location.lon]];
-  for(let r = 0; r < rows; r++){
-    for(let c = 0; c < cols; c++){
-      pts.push([
-        b.getSouth() + (r + 0.5) * (b.getNorth() - b.getSouth()) / rows,
-        b.getWest() + (c + 0.5) * (b.getEast() - b.getWest()) / cols
-      ]);
-    }
-  }
-  const id = ++WM.req;
-  const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + pts.map(p => p[0].toFixed(3)).join(',') +
-    '&longitude=' + pts.map(p => p[1].toFixed(3)).join(',') +
-    '&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m&windspeed_unit=' + apiWindUnit() + '&timezone=auto&forecast_days=4';
-  try{
-    const res = await fetch(url, { cache:'no-cache', signal: AbortSignal.timeout(12000) });
-    if(!res.ok) throw new Error('HTTP ' + res.status);
-    const json = await res.json();
-    if(id !== WM.req) return;
-    const list = Array.isArray(json) ? json : [json];
-    WM.data = list.map((d, i) => ({ lat: pts[i][0], lon: pts[i][1], h: d.hourly }));
-    WM.grid = { rows, cols, s: b.getSouth(), n: b.getNorth(), w: b.getWest(), e: b.getEast() };
-    WM.bounds = b; WM.fetchedAt = Date.now(); WM.unit = state.windUnit;
-    drawWindMap();
-  }catch(e){
-    if(id === WM.req) showToast('Couldn\'t load the wind map. Check your connection.');
-  }
-}
-
-/* Wind at a lat/lon, interpolated from the grid for the selected hour. Returns speed (user unit) and direction the wind comes from. */
-function windAt(lat, lon){
-  const g = WM.grid, d = WM.data, i = WM.hourIdx;
-  if(!g || !d) return null;
-  const fr = Math.max(0, Math.min(g.rows - 1, (lat - g.s) / (g.n - g.s) * g.rows - 0.5));
-  const fc = Math.max(0, Math.min(g.cols - 1, (lon - g.w) / (g.e - g.w) * g.cols - 0.5));
-  const r0 = Math.floor(fr), c0 = Math.floor(fc), r1 = Math.min(g.rows - 1, r0 + 1), c1 = Math.min(g.cols - 1, c0 + 1);
-  const tr = fr - r0, tc = fc - c0;
-  let u = 0, v = 0, wsum = 0;
-  [[r0, c0, (1 - tr) * (1 - tc)], [r0, c1, (1 - tr) * tc], [r1, c0, tr * (1 - tc)], [r1, c1, tr * tc]].forEach(([r, c, w]) => {
-    const pt = d[1 + r * g.cols + c];
-    if(!pt || !pt.h) return;
-    const sp = pt.h.wind_speed_10m[i], dir = pt.h.wind_direction_10m[i];
-    if(sp == null || dir == null) return;
-    const to = (dir + 180) * Math.PI / 180;
-    u += w * sp * Math.sin(to); v += w * sp * Math.cos(to); wsum += w;
-  });
-  if(!wsum) return null;
-  u /= wsum; v /= wsum;
-  return { speed: Math.hypot(u, v), from: (Math.atan2(u, v) * 180 / Math.PI + 180 + 360) % 360, u, v };
-}
-
-/* ---------- Animated wind lines ---------- */
-function createWindLines(map){
-  const pane = map.getPane('windlines');
-  const canvas = L.DomUtil.create('canvas', 'wm-lines', pane);
-  const ctx = canvas.getContext('2d');
-  let W = 0, H = 0, field = null, particles = [], raf = null, running = false, visible = true, cell = 12;
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-
-  function buildField(){
-    const size = map.getSize();
-    W = size.x; H = size.y;
-    canvas.width = W * dpr; canvas.height = H * dpr;
-    canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
-    L.DomUtil.setPosition(canvas, map.containerPointToLayerPoint([0, 0]));
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if(!WM.grid){ field = null; return; }
-    const cols = Math.ceil(W / cell) + 1, rows = Math.ceil(H / cell) + 1;
-    field = { cols, rows, u: new Float32Array(cols * rows), v: new Float32Array(cols * rows), kn: new Float32Array(cols * rows) };
-    for(let y = 0; y < rows; y++){
-      for(let x = 0; x < cols; x++){
-        const ll = map.containerPointToLatLng([x * cell, y * cell]);
-        const w = windAt(ll.lat, ll.lng);
-        const k = y * cols + x;
-        if(!w) continue;
-        const kn = toKn(w.speed);
-        field.kn[k] = kn;
-        const scale = 0.09;
-        field.u[k] = (w.u / (w.speed || 1)) * kn * scale;
-        field.v[k] = -(w.v / (w.speed || 1)) * kn * scale;
-      }
-    }
-    const count = Math.round(Math.min(700, W * H / 450));
-    particles = Array.from({ length: count }, () => spawn({}, true));
-  }
-  function spawn(p, randomAge){
-    p.x = Math.random() * W; p.y = Math.random() * H;
-    p.max = 40 + Math.random() * 60;
-    p.age = randomAge ? Math.random() * p.max : 0;
-    return p;
-  }
-  function sample(x, y){
-    const k = Math.min(field.rows - 1, Math.max(0, Math.round(y / cell))) * field.cols + Math.min(field.cols - 1, Math.max(0, Math.round(x / cell)));
-    return k;
-  }
-  const BANDS = [[8, 'rgba(110,232,218,0.8)'], [15, 'rgba(246,200,90,0.85)'], [22, 'rgba(248,146,70,0.9)'], [Infinity, 'rgba(255,96,84,0.95)']];
-  function frame(){
-    raf = null;
-    if(!running || !visible || !field) return;
-    ctx.globalCompositeOperation = 'destination-in';
-    ctx.fillStyle = 'rgba(0,0,0,0.9)';
-    ctx.fillRect(0, 0, W, H);
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.lineWidth = 1.5; ctx.lineCap = 'round';
-    const paths = BANDS.map(() => new Path2D());
-    for(const p of particles){
-      const k = sample(p.x, p.y);
-      const nx = p.x + field.u[k], ny = p.y + field.v[k];
-      const kn = field.kn[k];
-      let bi = 0; while(kn >= BANDS[bi][0]) bi++;
-      paths[bi].moveTo(p.x, p.y); paths[bi].lineTo(nx, ny);
-      p.x = nx; p.y = ny; p.age++;
-      if(p.age > p.max || nx < 0 || ny < 0 || nx > W || ny > H) spawn(p, false);
-    }
-    paths.forEach((path, i) => { ctx.strokeStyle = BANDS[i][1]; ctx.stroke(path); });
-    raf = requestAnimationFrame(frame);
-  }
-  function start(){ if(!raf && running && visible && field && !REDUCED_MOTION && WM.show.lines) raf = requestAnimationFrame(frame); }
-  return {
-    reset(){ ctx.clearRect(0, 0, W, H); buildField(); running = true; start(); },
-    pause(){ running = false; if(raf){ cancelAnimationFrame(raf); raf = null; } ctx.clearRect(0, 0, W, H); },
-    setVisible(v){ visible = v; if(v) start(); }
-  };
-}
-
-/* ---------- Coastline shelter ---------- */
-async function loadCoast(){
-  if(!WM.map || !state.location) return;
-  const view = WM.map.getBounds();
-  const note = document.getElementById('shoreNote');
-  if(WM.map.getZoom() < 10){ WM.coastLayer.clearLayers(); WM.beachLayer.clearLayers(); note.textContent = 'Zoom in to see which shores are sheltered.'; renderBeachList([]); return; }
-  if(WM.coast && WM.coast.bounds.contains(view)){ drawCoast(); return; }
-  const b = view.pad(0.3);
-  const bbox = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map(v => v.toFixed(4)).join(',');
-  const q = `[out:json][timeout:25];(way["natural"="coastline"](${bbox});way["natural"="beach"]["name"](${bbox});relation["natural"="beach"]["name"](${bbox}););out geom;`;
-  const id = ++WM.coastReq;
-  note.textContent = 'Loading coastline…';
-  for(const endpoint of OVERPASS){
-    try{
-      const res = await fetch(endpoint, { method:'POST', body:'data=' + encodeURIComponent(q), headers:{ 'Content-Type':'application/x-www-form-urlencoded' }, signal: AbortSignal.timeout(30000) });
-      if(!res.ok) throw new Error('HTTP ' + res.status);
-      const json = await res.json();
-      if(id !== WM.coastReq) return;
-      WM.coast = parseCoast(json, b);
-      drawCoast();
-      return;
-    }catch(e){ /* try the next server */ }
-  }
-  if(id === WM.coastReq) note.textContent = 'Couldn\'t load the coastline right now. The wind arrows still work.';
-}
-
-function parseCoast(json, bounds){
-  const segs = [], beaches = [];
-  (json.elements || []).forEach(el => {
-    const tags = el.tags || {};
-    if(el.type === 'way' && tags.natural === 'coastline' && el.geometry){
-      const pts = el.geometry.map(g => [g.lat, g.lon]);
-      for(let i = 0; i < pts.length - 1; i++){
-        const a = pts[Math.max(0, i - 2)], z = pts[Math.min(pts.length - 1, i + 3)];
-        // OpenStreetMap coastlines run with land on the left, so the sea is on the right.
-        const facing = (bearing(a, z) + 90) % 360;
-        segs.push({ a: pts[i], b: pts[i + 1], facing, way: el.id });
-      }
-    } else if(tags.natural === 'beach' && tags.name){
-      const geom = el.geometry || (el.members || []).flatMap(m => m.geometry || []);
-      if(!geom.length) return;
-      const lat = geom.reduce((s, g) => s + g.lat, 0) / geom.length;
-      const lon = geom.reduce((s, g) => s + g.lon, 0) / geom.length;
-      beaches.push({ name: tags.name, lat, lon });
-    }
-  });
-  const seen = new Set();
-  const named = beaches.filter(bch => !seen.has(bch.name) && seen.add(bch.name));
-  named.forEach(bch => {
-    let best = null, bestD = Infinity;
-    segs.forEach(s => {
-      const mlat = (s.a[0] + s.b[0]) / 2, mlon = (s.a[1] + s.b[1]) / 2;
-      const d = (mlat - bch.lat) ** 2 + ((mlon - bch.lon) * Math.cos(bch.lat * Math.PI / 180)) ** 2;
-      if(d < bestD){ bestD = d; best = s; }
-    });
-    bch.facing = best && bestD < 0.0004 ? best.facing : null;
-  });
-  return { bounds, segs, beaches: named.filter(bch => bch.facing != null) };
-}
-
-function drawCoast(){
-  WM.coastLayer.clearLayers(); WM.beachLayer.clearLayers();
-  const note = document.getElementById('shoreNote');
-  if(!WM.coast || !WM.grid || !WM.show.shores){ renderBeachList([]); if(!WM.show.shores) note.textContent = ''; return; }
-  if(!WM.coast.segs.length){ note.textContent = 'No sea coastline in view. Pan to the coast to see sheltered shores.'; renderBeachList([]); return; }
-  note.textContent = '';
-  let run = null;
-  const flush = () => { if(run && run.pts.length > 1) L.polyline(run.pts, { renderer: WM.coastRenderer, color: SHORE[run.cls], weight: 6, opacity: 0.95, lineCap:'round', interactive:false }).addTo(WM.coastLayer); };
-  WM.coast.segs.forEach(s => {
-    const w = windAt((s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2);
-    if(!w) return;
-    const cls = toKn(w.speed) < 4 ? 'off' : shoreClass(s.facing, w.from);
-    if(run && run.cls === cls && run.way === s.way && run.last === s.a){ run.pts.push(s.b); run.last = s.b; return; }
-    flush();
-    run = { cls, way: s.way, pts: [s.a, s.b], last: s.b };
-  });
-  flush();
-
-  const view = WM.map.getBounds();
-  const rated = WM.coast.beaches.filter(bch => view.contains([bch.lat, bch.lon])).map(bch => {
-    const w = windAt(bch.lat, bch.lon);
-    return { ...bch, cls: w ? shoreClass(bch.facing, w.from) : 'cross', w };
-  });
-  rated.forEach(bch => {
-    L.circleMarker([bch.lat, bch.lon], { radius: 7, color: '#0A2233', weight: 2, fillColor: SHORE[bch.cls], fillOpacity: 1 })
-      .bindPopup(`<strong>${escapeHtml(bch.name)}</strong><br>Faces ${compassPoint(bch.facing)} · <span style="color:${SHORE[bch.cls]};font-weight:700">${SHORE_TXT[bch.cls]}</span>` +
-        (bch.w ? `<br>Wind ${Math.round(bch.w.speed)} ${unitLabel(state.windUnit)} from ${compassPoint(bch.w.from)}` : ''))
-      .addTo(WM.beachLayer);
-  });
-  renderBeachList(rated);
-}
-
-function renderBeachList(rated){
-  const box = document.getElementById('beachList');
-  if(!rated.length){ box.innerHTML = ''; return; }
-  const order = { off:0, cross:1, on:2 };
-  rated.sort((a, b) => order[a.cls] - order[b.cls] || a.name.localeCompare(b.name));
-  box.innerHTML = '<div class="bl-title">Beaches in view</div>' + rated.slice(0, 12).map(bch =>
-    `<button type="button" class="bl-row" data-lat="${bch.lat}" data-lon="${bch.lon}"><span class="bl-dot" style="background:${SHORE[bch.cls]}"></span><span class="bl-name">${escapeHtml(bch.name)}</span><span class="bl-face">faces ${compassPoint(bch.facing)}</span><span class="bl-cls ${bch.cls}">${SHORE_TXT[bch.cls]}</span></button>`).join('');
-}
-document.getElementById('beachList').addEventListener('click', e => {
-  const row = e.target.closest('.bl-row');
-  if(row && WM.map) WM.map.setView([Number(row.dataset.lat), Number(row.dataset.lon)], Math.max(WM.map.getZoom(), 14));
-});
-
-function arrowSvg(dir, color, home){
-  const rot = (dir + 180) % 360;
-  return `<svg viewBox="0 0 44 44" style="transform:rotate(${rot}deg)"><path d="M22 4 L31 18 L25 17 L25 38 L19 38 L19 17 L13 18 Z" fill="${color}" stroke="#0A2233" stroke-width="${home ? 2 : 1.5}" stroke-linejoin="round"/></svg>`;
-}
-
-const WM_DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-const WM_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-function wmDate(t, short){
-  const d = new Date(wallClockToMs(t));
-  const hh = String(d.getUTCHours()).padStart(2, '0') + ':00';
-  return short ? WM_DAYS[d.getUTCDay()] + ' ' + hh : WM_DAYS[d.getUTCDay()] + ' ' + d.getUTCDate() + ' ' + WM_MONTHS[d.getUTCMonth()] + ', ' + hh;
-}
-function wmRel(off){
-  if (off === 0) return 'now';
-  if (off < 24) return 'in ' + off + 'h';
-  const days = Math.floor(off / 24), h = off % 24;
-  return 'in ' + days + (days === 1 ? ' day' : ' days') + (h ? ' ' + h + 'h' : '');
-}
-
-/* Timeline under the map: one bar per hour for your spot, day markers, and the strongest hour. */
-function wmSeries(){
-  const h = WM.data[0].h, nowI = nearestHourIndex(h.time);
-  const max = Math.min(71, h.time.length - 1 - nowI);
-  const out = [];
-  for (let k = 0; k <= max; k++) out.push({ t: h.time[nowI + k], sp: h.wind_speed_10m[nowI + k], gust: h.wind_gusts_10m ? h.wind_gusts_10m[nowI + k] : null });
-  return out;
-}
-function wmPeak(series){
-  let best = -1;
-  series.forEach((p, k) => { if (p.sp != null && (best < 0 || p.sp > series[best].sp)) best = k; });
-  return best;
-}
-function drawTimeline(){
-  const canvas = document.getElementById('wmTlCanvas');
-  const box = document.getElementById('wmTl');
-  const W = box.clientWidth, H = box.clientHeight;
-  if (!W || !WM.data) return;
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  canvas.width = W * dpr; canvas.height = H * dpr;
-  const ctx = canvas.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, W, H);
-  const series = wmSeries();
-  const n = series.length;
-  if (!n) return;
-  const thumb = 16, x = k => thumb / 2 + (n > 1 ? k / (n - 1) : 0) * (W - thumb);
-  const top = 16, bottom = H - 18;
-  const vmax = Math.max(1, ...series.map(p => Math.max(p.sp || 0, p.gust || 0)));
-  const y = v => bottom - (v / vmax) * (bottom - top);
-  const bw = Math.max(1.5, (W - thumb) / Math.max(1, n - 1) - 1);
-
-  ctx.font = "600 10px 'IBM Plex Mono', monospace";
-  ctx.textBaseline = 'alphabetic';
-  series.forEach((p, k) => {
-    const d = new Date(wallClockToMs(p.t));
-    if (k > 0 && d.getUTCHours() === 0) {
-      ctx.strokeStyle = 'rgba(159,184,200,0.25)'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(Math.round(x(k)) + 0.5, 4); ctx.lineTo(Math.round(x(k)) + 0.5, H - 4); ctx.stroke();
-    }
-    if ((k === 0 || d.getUTCHours() === 0) && x(k) < W - 44) {
-      ctx.fillStyle = '#9FB8C8'; ctx.textAlign = 'left';
-      ctx.fillText(k === 0 ? 'Now' : WM_DAYS[d.getUTCDay()] + ' ' + d.getUTCDate(), x(k) + (k === 0 ? -thumb / 2 + 6 : 4), H - 5);
-    }
-    if (p.gust != null) { ctx.fillStyle = 'rgba(159,184,200,0.18)'; ctx.fillRect(x(k) - bw / 2, y(p.gust), bw, bottom - y(p.gust)); }
-    if (p.sp != null) { ctx.fillStyle = windColor(p.sp); ctx.fillRect(x(k) - bw / 2, y(p.sp), bw, bottom - y(p.sp)); }
-  });
-
-  const pk = wmPeak(series);
-  const u = unitLabel(state.windUnit);
-  const peakEl = document.getElementById('wmPeak');
-  if (pk >= 0) {
-    const p = series[pk];
-    ctx.fillStyle = '#FF6054'; ctx.textAlign = 'center'; ctx.font = "700 11px 'Inter', sans-serif";
-    ctx.fillText('⚡' + Math.round(p.sp), Math.min(W - 14, Math.max(14, x(pk))), Math.max(12, y(p.sp) - 3));
-    peakEl.innerHTML = `Strongest: <b>${wmDate(p.t)}</b> · ${Math.round(p.sp)} ${u}${p.gust != null ? `, gusts ${Math.round(p.gust)}` : ''} from ${compassPoint(WM.data[0].h.wind_direction_10m[nearestHourIndex(WM.data[0].h.time) + pk])}`;
-    document.getElementById('wmPeakBtn').dataset.k = pk;
-  } else peakEl.textContent = '—';
-}
-new ResizeObserver(() => { if (WM.data) drawTimeline(); }).observe(document.getElementById('wmTl'));
-
-function drawWindMap(){
-  if(!WM.data || !WM.data.length || !WM.data[0].h) return;
-  const times = WM.data[0].h.time;
-  const nowI = nearestHourIndex(times);
-  const i = Math.min(times.length - 1, nowI + WM.offset);
-  WM.hourIdx = i;
-  const slider = document.getElementById('wmTime');
-  slider.max = Math.max(0, Math.min(71, times.length - 1 - nowI));
-  if (Number(slider.value) !== WM.offset) slider.value = WM.offset;
-  document.getElementById('wmWhen').textContent = wmDate(times[i]) + ' · ' + wmRel(WM.offset);
-  slider.setAttribute('aria-valuetext', wmDate(times[i]) + ', ' + wmRel(WM.offset));
-  drawTimeline();
-
-  WM.layer.clearLayers();
-  const u = unitLabel(state.windUnit);
-  WM.data.forEach((pt, k) => {
-    const home = k === 0;
-    if(!home && !WM.show.arrows) return;
-    const sp = pt.h.wind_speed_10m[i], dir = pt.h.wind_direction_10m[i], gust = pt.h.wind_gusts_10m ? pt.h.wind_gusts_10m[i] : null;
-    if(sp == null || dir == null) return;
-    const icon = L.divIcon({ className: 'wm-icon' + (home ? ' home' : ''), iconSize: [44, 44], iconAnchor: [22, 22],
-      html: arrowSvg(dir, windColor(sp), home) + `<b>${Math.round(sp)}</b>` });
-    const m = L.marker([pt.lat, pt.lon], { icon, keyboard:false, zIndexOffset: home ? 1000 : 0 });
-    m.bindPopup(`${home ? '<strong>' + escapeHtml(state.location.name) + '</strong><br>' : ''}${Math.round(sp)} ${u} from ${compassPoint(dir)} (${Math.round(dir)}°)${gust != null ? '<br>gusts ' + Math.round(gust) + ' ' + u : ''}`);
-    WM.layer.addLayer(m);
-  });
-
-  WM.anim.reset();
-  drawCoast();
-  const h0 = WM.data[0].h;
-  renderShelter(h0.wind_direction_10m[i], h0.wind_speed_10m[i], h0.wind_gusts_10m ? h0.wind_gusts_10m[i] : null);
-}
 
 function renderShelter(dir, sp, gust){
   if(dir == null || sp == null) return;
@@ -1688,20 +1151,6 @@ function renderShelter(dir, sp, gust){
     : `Best bet: beaches facing <b>${groups.off.join(' or ')}</b>. The land is between you and the wind there. ` +
       `Avoid beaches facing <b>${groups.on.join(' or ')}</b>: the wind blows straight in off the water.`;
 }
-
-document.getElementById('wmTime').addEventListener('input', e => { WM.offset = Number(e.target.value); drawWindMap(); });
-document.getElementById('wmNow').addEventListener('click', () => { WM.offset = 0; document.getElementById('wmTime').value = 0; drawWindMap(); });
-document.getElementById('wmPeakBtn').addEventListener('click', e => {
-  const k = Number(e.currentTarget.dataset.k);
-  if (!Number.isFinite(k)) return;
-  WM.offset = k; document.getElementById('wmTime').value = k; drawWindMap();
-});
-document.querySelectorAll('#wmToggles input').forEach(inp => inp.addEventListener('change', () => {
-  WM.show[inp.dataset.layer] = inp.checked;
-  if(!WM.map) return;
-  if(inp.dataset.layer === 'lines'){ inp.checked ? WM.anim.reset() : WM.anim.pause(); }
-  else drawWindMap();
-}));
 
 function apiWindUnit(){ return { kn:'kn', mph:'mph', kmh:'kmh', ms:'ms' }[state.windUnit] || 'kn'; }
 
@@ -1730,6 +1179,7 @@ function renderWind(){
   document.getElementById('windGust').textContent = gust!=null ? Math.round(gust)+' '+unitLabel(state.windUnit) : '--';
   document.getElementById('windDirLbl').textContent = compassPoint(dir) + ' (' + Math.round(dir) + '°)';
   document.getElementById('needle').setAttribute('transform', `rotate(${dir} 50 50)`);
+  renderShelter(dir, speed, gust);
 }
 
 function unitLabel(u){ return { kn:'kn', mph:'mph', kmh:'km/h', ms:'m/s' }[u] || u; }
