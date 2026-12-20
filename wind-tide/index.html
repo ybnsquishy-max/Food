@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0">
 <title>Surge</title>
-<meta name="description" content="Live wind and tide forecasts with alarms for any coastline. Know before you go.">
+<meta name="description" content="Wind, waves and tides at a glance, with a 7-day outlook, alarms and party chat. Know before you go.">
 <meta name="theme-color" content="#0A2233" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0A2233" media="(prefers-color-scheme: dark)">
 <meta name="mobile-web-app-capable" content="yes">
@@ -12,8 +12,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Surge">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" type="image/png" sizes="32x32" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' fill='%230A2233'/><ellipse cx='256' cy='280' rx='200' ry='150' fill='%233FA79A'/><path d='M 100 250 Q 150 200 200 220 Q 250 240 300 200 Q 350 160 400 200 Q 450 240 500 220 L 512 320 Q 400 380 256 370 Q 112 360 0 320 Z' fill='%2363D4C8'/><circle cx='150' cy='240' r='12' fill='%23E3A94F'/></svg>">
-<link rel="apple-touch-icon" href="icons/icon-192.png?v=wave2">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/surge-32.png">
+<link rel="icon" type="image/svg+xml" href="icons/surge.svg">
+<link rel="apple-touch-icon" href="icons/surge-180.png">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -78,7 +79,7 @@
     align-items:center;
     gap:8px;
   }
-  .eyebrow::before{content:'⚓';font-size:12px;}
+  .eyebrow::before{content:'';width:22px;height:22px;border-radius:6px;background:url(icons/surge.svg) center/cover;flex:none;box-shadow:0 1px 3px rgba(0,0,0,.35);}
   h1.display{
     font-size:36px;
     margin:2px 0 0;
@@ -502,6 +503,103 @@
     margin-bottom:8px;
     font-family:'Inter',sans-serif;
   }
+
+  /* ---------- party button + quick picks ---------- */
+  .party-btn{background:var(--safe-teal);}
+  .party-btn:hover{background:#63D4C8;}
+  .party-btn.live{background:#63D4C8;}
+  .party-btn.ping{box-shadow:0 0 0 3px var(--brass-bright);}
+  .quick-picks{display:flex; gap:6px; margin-top:10px; overflow-x:auto; padding-bottom:4px; align-items:center; scrollbar-width:none;}
+  .quick-picks::-webkit-scrollbar{display:none;}
+  .qp-label{font-family:'IBM Plex Mono',monospace; font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--fog-dim); white-space:nowrap; margin-right:2px;}
+  .qp{flex:none; background:rgba(159,184,200,0.08); color:var(--fog); border:1px solid rgba(159,184,200,0.2); border-radius:999px; padding:7px 12px; font-size:12.5px; white-space:nowrap;}
+  .qp:hover{color:var(--white-ish); border-color:var(--brass-bright);}
+
+  /* ---------- on the water (glance) ---------- */
+  .glance{margin-top:20px; border-color:rgba(99,212,200,0.25); background:linear-gradient(160deg, #123A57 0%, var(--navy-panel) 60%);}
+  .glance[data-lvl=fair]{border-color:rgba(227,169,79,0.35);}
+  .glance[data-lvl=rough]{border-color:rgba(232,92,80,0.45);}
+  .g-head{display:flex; justify-content:space-between; align-items:baseline; gap:10px; flex-wrap:wrap;}
+  .g-head .panel-label{margin-bottom:0;}
+  .g-when{font-size:12px; color:var(--fog-dim);}
+  .g-note{margin:10px 0 0; background:rgba(227,169,79,0.14); border:1px solid rgba(227,169,79,0.35); color:#F0C98A; border-radius:10px; padding:9px 12px; font-size:13px;}
+  .g-top{display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr); gap:16px; align-items:center; margin-top:6px;}
+  .g-rating{font-size:clamp(64px,16vw,96px); line-height:.9; color:var(--white-ish); transition:color .3s;}
+  .g-why{margin:6px 0 14px; font-size:15px; line-height:1.45; color:var(--white-ish);}
+  .g-stats{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px;}
+  .g-stat{background:rgba(10,34,51,0.55); border:1px solid rgba(159,184,200,0.14); border-radius:10px; padding:10px 12px; min-width:0;}
+  .g-stat b{display:block; font-size:26px; line-height:1.05; font-weight:600; color:var(--white-ish);}
+  .g-stat b small{font-size:13px; color:var(--fog); margin-left:3px; font-weight:500;}
+  .g-stat span{display:block; color:var(--fog); font-size:12px; margin-top:2px; overflow-wrap:anywhere;}
+  .g-dialbox{margin:0; justify-self:center; width:100%; max-width:240px;}
+  .g-dial{width:100%; display:block;}
+  .g-dial text{font-family:'IBM Plex Mono',monospace;}
+  .g-dialbox figcaption{display:flex; flex-wrap:wrap; justify-content:center; gap:4px 12px; color:var(--fog); font-size:12px; margin-top:4px; text-align:center;}
+  .g-dialbox figcaption b{color:var(--white-ish);}
+  .g-muted{color:var(--fog-dim);}
+  .g-key{display:inline-block; width:16px; height:4px; border-radius:2px; vertical-align:middle;}
+  .g-key.dash{background:repeating-linear-gradient(90deg,#E3A94F 0 4px,transparent 4px 8px);}
+  .g-facts{display:flex; flex-wrap:wrap; gap:6px 16px; margin:14px 0 0; padding:12px 0 0; list-style:none; color:var(--fog); font-size:13.5px; border-top:1px solid rgba(159,184,200,0.14);}
+  .g-facts b{color:var(--white-ish); font-weight:600;}
+  .g-how{margin-top:10px; font-size:13px; color:var(--fog);}
+  .g-how summary{cursor:pointer; color:var(--brass-bright); font-weight:600; min-height:32px; display:flex; align-items:center;}
+  .g-how p{margin:4px 0 0; line-height:1.55;}
+  .g-how b{color:var(--white-ish);}
+  @media(max-width:560px){ .g-top{grid-template-columns:minmax(0,1fr);} .g-dialbox{max-width:220px;} }
+
+  /* ---------- next 24 hours + 7 days ---------- */
+  .g-panel{margin-top:14px;}
+  .g-sub{margin:-6px 0 12px; color:var(--fog); font-size:13px;}
+  .g-legend{display:flex; flex-wrap:wrap; gap:4px 14px; margin:-4px 0 10px; color:var(--fog); font-size:12px;}
+  .g-dot{display:inline-block; width:10px; height:10px; border-radius:50%; vertical-align:middle;}
+  .g-arr{display:inline-block; width:14px; height:14px; vertical-align:-2px;}
+  .g-strip{display:flex; gap:8px; overflow-x:auto; scroll-snap-type:x mandatory; padding-bottom:6px;}
+  .g-hr{flex:0 0 74px; scroll-snap-align:start; background:var(--navy-panel-2); border:1px solid rgba(159,184,200,0.14); border-radius:10px; padding:9px 6px; text-align:center; font-size:12px; color:var(--fog);}
+  .g-hr.now{border-color:#63D4C8; box-shadow:inset 0 0 0 1px #63D4C8;}
+  .g-hr .t{font-weight:700; font-size:12.5px; color:var(--white-ish);}
+  .g-hr .w{font:600 18px/1.15 'IBM Plex Mono',monospace; color:var(--white-ish); margin-top:4px; white-space:nowrap;}
+  .g-hr .v{font:600 14px/1.2 'IBM Plex Mono',monospace; color:#F0C98A; margin-top:3px;}
+  .g-hr .s{margin-top:2px; font-size:11px; line-height:1.25;}
+  .g-days{display:grid; gap:6px;}
+  .g-day{display:grid; grid-template-columns:62px 64px minmax(0,1.3fr) minmax(0,1fr) 92px; gap:10px; align-items:center; background:var(--navy-panel-2); border:1px solid rgba(159,184,200,0.14); border-radius:10px; padding:10px 12px; font-size:13px; color:var(--fog);}
+  .g-day .dn{font:600 15px/1.15 'Inter',sans-serif; color:var(--white-ish);}
+  .g-day .dn small{display:block; color:var(--fog-dim); font-weight:400; font-size:11.5px;}
+  .g-chip{display:inline-block; border-radius:999px; padding:3px 10px; font-weight:700; font-size:12px; color:#0A2233; text-align:center;}
+  .g-day .mv b{font:600 15px 'IBM Plex Mono',monospace; color:var(--white-ish);}
+  .g-bar{position:relative; height:5px; background:rgba(159,184,200,0.14); border-radius:3px; margin-top:5px; overflow:hidden;}
+  .g-bar i{display:block; height:100%; border-radius:3px; top:0; left:0;}
+  .g-day .wx b{color:var(--white-ish); font:600 15px 'IBM Plex Mono',monospace; margin-right:4px;}
+  @media(max-width:600px){ .g-day{grid-template-columns:minmax(0,1fr) auto; gap:6px 10px;} .g-day .wx{grid-column:1/-1;} }
+
+  /* ---------- party sheet ---------- */
+  .sheetbox{position:fixed; z-index:1200; right:max(12px,env(safe-area-inset-right,0px)); bottom:max(12px,env(safe-area-inset-bottom,0px)); width:min(420px,calc(100% - 24px)); max-height:min(80vh,680px); overflow:auto; background:var(--navy-panel); border:1px solid rgba(159,184,200,0.3); border-radius:16px; padding:16px; box-shadow:0 18px 50px rgba(0,0,0,.5);}
+  .sheetbox[hidden]{display:none;}
+  .sheethead{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px;}
+  .sheethead h2{margin:0; font-size:30px; font-weight:400; color:var(--white-ish);}
+  .sheetbox label{display:block; font-size:12.5px; color:var(--fog); margin:10px 0 4px;}
+  .sheetbox input[type=text]{width:100%; min-height:44px; font-size:16px;}
+  .psub{margin:4px 0 4px; color:var(--fog); font-size:13.5px; line-height:1.45;}
+  #pGo{width:100%; margin-top:12px; min-height:44px; font-size:15px;}
+  .prow{display:flex; gap:8px; align-items:center; margin-top:12px; flex-wrap:wrap;}
+  .prow input[type=text]{flex:1 1 160px; width:auto;}
+  .prow button{min-height:44px;}
+  .pdanger{color:#F4A39A !important; border-color:rgba(232,92,80,.45) !important;}
+  .sr2{position:absolute !important; left:-9999px;}
+  .pstatus{margin:0; color:var(--brass-bright); font-size:13.5px;}
+  .pstatus:empty{display:none;}
+  .pcode{margin:0 auto 0 0; font-size:14px; color:var(--fog);}
+  .pcode b{font-size:26px; color:var(--white-ish); letter-spacing:.08em; margin-left:6px;}
+  .people{list-style:none; margin:12px 0 0; padding:0; display:grid; gap:6px;}
+  .people li{display:flex; align-items:center; gap:10px; background:var(--navy-panel-2); border-radius:10px; padding:8px 12px; font-size:14px;}
+  .people small{margin-left:auto; color:var(--fog);}
+  .talk{width:12px; height:12px; border-radius:50%; background:rgba(159,184,200,.25); flex:none;}
+  .people li.on .talk{background:#63D4C8; box-shadow:0 0 0 4px rgba(99,212,200,.25);}
+  .plog{list-style:none; margin:12px 0 0; padding:10px; background:rgba(10,34,51,0.6); border-radius:10px; max-height:220px; overflow:auto; display:grid; gap:6px; font-size:14px;}
+  .plog:empty{display:none;}
+  .plog .sys{color:var(--fog); font-size:12.5px;}
+  .plog .wx{border-left:3px solid var(--brass-bright); padding-left:8px;}
+  .plog b{color:var(--brass-bright);}
+
   @media (prefers-reduced-motion: reduce){
     * { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; }
   }
@@ -511,11 +609,12 @@
 
 <header>
   <div class="header-left">
-    <div class="eyebrow">⚓ Surge</div>
+    <div class="eyebrow">Surge</div>
     <h1 class="display">Know before you go.</h1>
   </div>
   <div style="display:flex; gap:8px;">
     <button class="install-btn" id="installChip" hidden>📲 Install</button>
+    <button class="install-btn party-btn" id="partyBtn" type="button" aria-controls="party">🎧 Party</button>
     <button class="install-btn" id="updateBtn" title="Check for app updates">🔄 Check</button>
   </div>
 </header>
@@ -533,6 +632,7 @@
     <button class="btn-brass btn-small" id="coordGoBtn">Go</button>
   </div>
   <div id="searchResults"></div>
+  <div class="quick-picks" id="quickPicks"></div>
   <div class="station-tag" id="stationTag" style="display:none;">
     <span>📍</span>
     <div>
@@ -551,6 +651,29 @@
   </div>
 
   <div id="dataView" style="display:none;">
+    <section class="panel glance" id="glancePanel" aria-live="polite">
+      <div class="g-head"><div class="panel-label">On the water · now</div><div class="g-when mono" id="gWhen"></div></div>
+      <p class="g-note" id="gNote" role="status" hidden></p>
+      <div class="g-top">
+        <div class="g-main">
+          <div class="g-rating display" id="gRating">…</div>
+          <p class="g-why" id="gWhy">Getting the latest forecast…</p>
+          <div class="g-stats">
+            <div class="g-stat"><b id="gWind" class="mono">–</b><span id="gWindD">Wind</span></div>
+            <div class="g-stat"><b id="gGust" class="mono">–</b><span>Gusts</span></div>
+            <div class="g-stat"><b id="gWave" class="mono">–</b><span id="gWaveD">Waves</span></div>
+            <div class="g-stat"><b id="gSea" class="mono">–</b><span>Water temp</span></div>
+          </div>
+        </div>
+        <figure class="g-dialbox">
+          <svg class="g-dial" id="gDial" viewBox="0 0 300 300" role="img" aria-label="Wind and swell direction"></svg>
+          <figcaption><span><i class="g-key" style="background:#63D4C8"></i> Wind <b id="gKWind">–</b></span><span><i class="g-key dash"></i> Swell <b id="gKSwell">–</b></span><span class="g-muted">Arrows point where it's heading</span></figcaption>
+        </figure>
+      </div>
+      <ul class="g-facts" id="gFacts"></ul>
+      <details class="g-how"><summary>How the rating works</summary><p><b>Good</b> means wind up to 12 kn (22 km/h), gusts up to 18 kn (33 km/h) and waves up to 1.2 m. <b>Rough</b> means wind over 20 kn (37 km/h), gusts over 28 kn (52 km/h) or waves over 2 m. Anything between is <b>Fair</b>. It's a general guide for swimming, paddling and small boats, not a surf rating.</p></details>
+    </section>
+
     <div class="instruments">
       <div class="panel" id="windPanel">
         <div class="panel-label">Wind · now</div>
@@ -625,6 +748,18 @@
         <div class="sun-daylen" id="sunDaylen" data-info="Total daylight hours today">daylight —</div>
       </div>
     </div>
+
+    <section class="panel g-panel" id="hoursPanel">
+      <div class="panel-label">Next 24 hours</div>
+      <div class="g-legend"><span><i class="g-dot" style="background:#63D4C8"></i> Good</span><span><i class="g-dot" style="background:#E3A94F"></i> Fair</span><span><i class="g-dot" style="background:#E85C50"></i> Rough</span><span id="gStripUnit">Wind and gusts, then wave height</span></div>
+      <div class="g-strip" id="gStrip"></div>
+    </section>
+
+    <section class="panel g-panel" id="daysPanel">
+      <div class="panel-label">7-day outlook</div>
+      <p class="g-sub">Each day is rated on its strongest wind, gusts and waves.</p>
+      <div class="g-days" id="gDays"></div>
+    </section>
 
     <div class="panel wm-panel" id="windMapPanel">
       <div class="wm-head">
@@ -771,13 +906,37 @@
   </div>
 </main>
 
-<footer>Wind &amp; tide from <strong>Open-Meteo</strong> · tide values are modelled, cross-check before navigation</footer>
+<footer>Wind, waves &amp; tide from <strong>Open-Meteo</strong> · tide values are modelled, cross-check before navigation<br>Party chat connects phones through the free PeerJS service. Voice goes straight between phones.</footer>
 
 <div id="klaxon">
   <span class="msg" id="klaxonMsg"></span>
   <button id="klaxonDismiss">Dismiss</button>
 </div>
 <div id="toast"></div>
+
+<div id="party" class="sheetbox" role="dialog" aria-modal="false" aria-labelledby="pTitle" hidden>
+  <div class="sheethead"><h2 id="pTitle" class="display">🎧 Party</h2><button id="pClose" type="button" class="btn-ghost btn-small" aria-label="Close party">Close</button></div>
+  <p id="pStatus" class="pstatus" role="status"></p>
+  <div id="pStart">
+    <p class="psub">Talk and text with up to 6 mates while you check the conditions. Everyone needs Surge open.</p>
+    <label for="pName">Your name</label>
+    <input id="pName" type="text" maxlength="24" autocomplete="nickname" placeholder="e.g. Sam">
+    <button id="pGo" type="button" class="btn-brass">Start a party</button>
+    <form id="pJoinForm" class="prow">
+      <label for="pJoinCode" class="sr2">Party code</label>
+      <input id="pJoinCode" type="text" maxlength="6" autocapitalize="characters" autocomplete="off" placeholder="Party code">
+      <button id="pJoin" type="submit" class="btn-ghost">Join</button>
+    </form>
+  </div>
+  <div id="pIn" hidden>
+    <div class="prow"><p class="pcode">Code <b id="pCode" class="mono"></b></p><button id="pInvite" type="button" class="btn-brass">Invite</button></div>
+    <ul id="pPeople" class="people"></ul>
+    <div class="prow"><button id="pMute" type="button" class="btn-ghost" aria-pressed="false">Mute</button><button id="pWx" type="button" class="btn-ghost">Share forecast</button><button id="pLeave" type="button" class="btn-ghost pdanger">Leave</button></div>
+    <ul id="pLog" class="plog" aria-live="polite"></ul>
+    <form id="pChat" class="prow"><label for="pMsg" class="sr2">Message</label><input id="pMsg" type="text" maxlength="300" autocomplete="off" placeholder="Message the party"><button type="submit" class="btn-brass">Send</button></form>
+  </div>
+  <div id="pAudio" hidden></div>
+</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/canvg/2.1.2/canvg.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -843,11 +1002,11 @@ function soundKlaxon(msg){
   try{
     if('Notification' in window){
       if(Notification.permission === 'granted'){
-        new Notification('⚓ Surge Alert', { body: msg, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'surge-alarm' });
+        new Notification('⚓ Surge Alert', { body: msg, icon: 'icons/surge-192.png', badge: 'icons/surge-192.png', tag: 'surge-alarm' });
       } else if(Notification.permission !== 'denied'){
         Notification.requestPermission().then(permission => {
           if(permission === 'granted'){
-            new Notification('⚓ Surge Alert', { body: msg, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'surge-alarm' });
+            new Notification('⚓ Surge Alert', { body: msg, icon: 'icons/surge-192.png', badge: 'icons/surge-192.png', tag: 'surge-alarm' });
           }
         });
       }
@@ -1036,6 +1195,7 @@ document.getElementById('refreshBtn').addEventListener('click', fetchAll);
 
 async function fetchAll(){
   if(!state.location) return;
+  if(window.loadGlance) window.loadGlance();
   const { lat, lon } = state.location;
   try{
     const wUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=windspeed_10m,winddirection_10m,windgusts_10m&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,cloud_cover&daily=sunrise,sunset&windspeed_unit=${apiWindUnit()}&timezone=auto&forecast_days=3`;
@@ -1976,7 +2136,7 @@ function doReload(){ try{ sessionStorage.setItem('surge_updated', '1'); }catch(e
 
 function applyUpdate(){
   const a = document.activeElement;
-  const busy = document.querySelector('dialog') || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+  const busy = document.querySelector('dialog') || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || (window.surgePartyLive && window.surgePartyLive());
   if(!busy){ doReload(); return; }
   pendingReload = true;
   showToast('Update ready — will apply when you finish.', 6000);
@@ -2009,7 +2169,7 @@ async function checkForUpdate(){
 }
 
 document.addEventListener('visibilitychange', () => {
-  if(document.visibilityState === 'hidden' && pendingReload) doReload();
+  if(document.visibilityState === 'hidden' && pendingReload && !(window.surgePartyLive && window.surgePartyLive())) doReload();
   if(document.visibilityState === 'visible' && swReg) swReg.update().catch(() => {});
 });
 
@@ -2036,5 +2196,8 @@ try{
 
 refreshInstallUI();
 </script>
+<script src="glance.js?v=__BUILD__"></script>
+<script src="peerjs.min.js"></script>
+<script src="party.js?v=__BUILD__"></script>
 </body>
 </html>
