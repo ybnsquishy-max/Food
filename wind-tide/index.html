@@ -217,22 +217,7 @@
     margin-bottom:12px;
   }
 
-  /* ---------- sheltered beaches ---------- */
-  #shelterPanel .shelter{margin-top:0; padding-top:0; border-top:0;}
   #dataView > .panel + .panel{margin-top:14px;}
-  .shelter{margin-top:16px; padding-top:14px; border-top:1px solid rgba(159,184,200,0.15);}
-  .shelter h3{margin:0 0 4px; font-size:15px; font-weight:700;}
-  .shelter .now-line{font-size:13px; color:var(--fog); margin-bottom:12px;}
-  .facing-grid{display:grid; grid-template-columns:repeat(4,1fr); gap:6px;}
-  .facing{border-radius:8px; padding:8px 6px; text-align:center; border:1px solid transparent;}
-  .facing .fd{font:700 15px 'IBM Plex Mono',monospace;}
-  .facing .fs{font-size:11px; margin-top:2px;}
-  .facing.off{background:rgba(63,167,154,.18); border-color:rgba(63,167,154,.55); color:#8FE0D5;}
-  .facing.cross{background:rgba(227,169,79,.12); border-color:rgba(227,169,79,.4); color:#F0C98A;}
-  .facing.on{background:rgba(193,68,60,.16); border-color:rgba(232,92,80,.5); color:#F4A39A;}
-  .shelter .advice{font-size:14px; line-height:1.5; margin:12px 0 0;}
-  .shelter .advice b{color:var(--white-ish);}
-  .shelter .fineprint{font-size:12px; color:var(--fog-dim); margin-top:8px; line-height:1.5;}
 
   .compass-wrap{display:flex; align-items:center; gap:16px;}
   .compass{width:112px; height:112px; position:relative; flex-shrink:0;}
@@ -705,15 +690,6 @@
       <div class="g-days" id="gDays"></div>
     </section>
 
-    <div class="panel g-panel" id="shelterPanel">
-      <div class="panel-label">Which beaches are sheltered · now</div>
-      <div class="shelter" id="shelter">
-        <div class="now-line" id="shelterNow">—</div>
-        <div class="facing-grid" id="facingGrid"></div>
-        <p class="advice" id="shelterAdvice"></p>
-        <p class="fineprint">A beach is sheltered when the wind blows off the land (offshore). "Facing" is the direction you look when you stand on the sand looking out to sea. Tall headlands and cliffs can give extra shelter too.</p>
-      </div>
-    </div>
 
     <div class="panel">
       <div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:6px;">
@@ -1126,32 +1102,6 @@ async function fetchAll(){
   }
 }
 
-/* ---------- Sheltered beaches (uses the wind right now) ---------- */
-const TO_KN = { kn:1, mph:0.868976, kmh:0.539957, ms:1.943844 };
-const FACINGS = [['N',0],['NE',45],['E',90],['SE',135],['S',180],['SW',225],['W',270],['NW',315]];
-const SHORE_TXT = { off:'Sheltered', cross:'Cross-shore', on:'Exposed' };
-function toKn(v){ return v * (TO_KN[state.windUnit] || 1); }
-function angDist(a, b){ const d = Math.abs(((a - b) % 360 + 360) % 360); return d > 180 ? 360 - d : d; }
-function shoreClass(facing, windFrom){ const d = angDist(facing, windFrom); return d <= 45 ? 'on' : d >= 135 ? 'off' : 'cross'; }
-
-function renderShelter(dir, sp, gust){
-  if(dir == null || sp == null) return;
-  const u = unitLabel(state.windUnit);
-  document.getElementById('shelterNow').textContent =
-    `Wind from ${compassPoint(dir)} (${Math.round(dir)}°) at ${Math.round(sp)} ${u}` + (gust != null ? `, gusts ${Math.round(gust)} ${u}` : '');
-  const groups = { off:[], cross:[], on:[] };
-  document.getElementById('facingGrid').innerHTML = FACINGS.map(([name, deg]) => {
-    const cls = shoreClass(deg, dir);
-    groups[cls].push(name);
-    return `<div class="facing ${cls}"><div class="fd">${name}</div><div class="fs">${SHORE_TXT[cls]}</div></div>`;
-  }).join('');
-  const light = toKn(sp) < 6;
-  document.getElementById('shelterAdvice').innerHTML = light
-    ? `The wind is light (${Math.round(sp)} ${u}), so most beaches should be calm. If anything, pick one facing <b>${groups.off.join(' or ')}</b>.`
-    : `Best bet: beaches facing <b>${groups.off.join(' or ')}</b>. The land is between you and the wind there. ` +
-      `Avoid beaches facing <b>${groups.on.join(' or ')}</b>: the wind blows straight in off the water.`;
-}
-
 function apiWindUnit(){ return { kn:'kn', mph:'mph', kmh:'kmh', ms:'ms' }[state.windUnit] || 'kn'; }
 
 function nearestHourIndex(times){
@@ -1179,7 +1129,6 @@ function renderWind(){
   document.getElementById('windGust').textContent = gust!=null ? Math.round(gust)+' '+unitLabel(state.windUnit) : '--';
   document.getElementById('windDirLbl').textContent = compassPoint(dir) + ' (' + Math.round(dir) + '°)';
   document.getElementById('needle').setAttribute('transform', `rotate(${dir} 50 50)`);
-  renderShelter(dir, speed, gust);
 }
 
 function unitLabel(u){ return { kn:'kn', mph:'mph', kmh:'km/h', ms:'m/s' }[u] || u; }
