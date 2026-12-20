@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs>
+ <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#123A57"/><stop offset="1" stop-color="#0A2233"/></linearGradient>
+ <linearGradient id="sea" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#63D4C8"/><stop offset="1" stop-color="#2E9A8D"/></linearGradient>
+</defs><rect width="512" height="512" fill="url(#sky)"/>
+<circle cx="372" cy="138" r="56" fill="#E3A94F"/>
+<path d="M58 118h104M30 160h132" stroke="#E7DFC6" stroke-width="15" stroke-linecap="round" opacity=".6"/>
+<path d="M0 470C80 455 150 430 230 440C300 448 380 470 512 440V512H0Z" fill="#1D6F69" opacity=".9"/>
+<path d="M0 420C40 420 78 396 104 350C150 268 214 216 296 214C378 212 440 266 440 330C440 378 404 410 362 408C322 406 296 378 298 344C300 314 324 294 352 298C330 270 288 268 262 296C226 334 240 402 300 430C344 450 420 444 512 400V512H0Z" fill="url(#sea)"/>
+<path d="M124 334C166 268 222 234 294 232C362 231 414 270 422 318" fill="none" stroke="#C9F5EC" stroke-width="11" stroke-linecap="round" opacity=".85"/></svg>

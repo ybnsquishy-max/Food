@@ -1,7 +1,7 @@
 {
   "name": "Surge",
   "short_name": "Surge",
-  "description": "Live wind and tide forecasts with alarms for any coastline. Know before you go.",
+  "description": "Wind, waves and tides at a glance, with a 7-day outlook, alarms and party chat. Know before you go.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
@@ -9,18 +9,51 @@
   "orientation": "portrait-primary",
   "background_color": "#0A2233",
   "theme_color": "#0A2233",
-  "categories": ["weather", "lifestyle", "navigation"],
-  "icons": [
-    { "src": "icons/icon-192.png?v=wave2", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "icons/icon-512.png?v=wave2", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "icons/maskable-512.png?v=wave2", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  "categories": [
+    "weather",
+    "lifestyle",
+    "navigation"
   ],
-  "screenshots": [
-    { "src": "icons/screenshot-1.png", "sizes": "540x720", "type": "image/png", "form_factor": "narrow" },
-    { "src": "icons/screenshot-2.png", "sizes": "1280x720", "type": "image/png", "form_factor": "wide" }
+  "icons": [
+    {
+      "src": "icons/surge-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/surge-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/surge-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ],
   "shortcuts": [
-    { "name": "Current conditions", "url": "./#home", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Tide alarms", "url": "./#alarms", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+    {
+      "name": "Current conditions",
+      "url": "./#home",
+      "icons": [
+        {
+          "src": "icons/surge-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Tide alarms",
+      "url": "./#alarms",
+      "icons": [
+        {
+          "src": "icons/surge-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
   ]
 }

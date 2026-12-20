@@ -1,6 +1,6 @@
 // Surge service worker
 // BUILD is stamped by deploy workflow — each deploy ships a byte-different sw.js
-// Icon cache clear v3: wave-2026-09-26-08-50-00
+// Icon cache clear v4: new curling-wave logo 2026-12-20
 const BUILD = '__BUILD__';
 const CACHE = 'wind-tide-' + BUILD;
 const FONT_CACHE = 'wind-tide-fonts';
@@ -8,9 +8,12 @@ const FONT_CACHE = 'wind-tide-fonts';
 const CORE = [
   './',
   './manifest.webmanifest',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/maskable-512.png'
+  './icons/surge-180.png',
+  './icons/surge-192.png',
+  './icons/surge-512.png',
+  './icons/surge-maskable-512.png',
+  './icons/surge.svg',
+  './peerjs.min.js'
 ];
 
 self.addEventListener('install', (event) => {
